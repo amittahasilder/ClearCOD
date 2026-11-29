@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 
 import { OrganizationServiceError } from "@/server/services/organization-context";
+import { OrderServiceError } from "@/server/services/orders";
 import { ReceiptAllocationError } from "@/server/services/receipt-allocation";
 import { ApiRateLimitError } from "@/server/api/rate-limit";
 import { ApiValidationError } from "@/server/api/validation";
@@ -169,6 +170,15 @@ export function mapApiException(
       code: error.code,
       message: error.message,
       status: mapReceiptAllocationStatus(error),
+      requestId,
+    });
+  }
+
+  if (error instanceof OrderServiceError) {
+    return apiError({
+      code: error.code,
+      message: error.message,
+      status: error.statusCode,
       requestId,
     });
   }

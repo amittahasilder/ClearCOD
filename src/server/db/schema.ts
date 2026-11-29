@@ -257,6 +257,13 @@ export const orders = pgTable(
     currencyCode: char("currency_code", { length: 3 }).notNull().default("BDT"),
     expectedCodPoisha: bigint("expected_cod_poisha", { mode: "bigint" }).notNull(),
     orderStatus: text("order_status").notNull().default("OPEN"),
+    customerName: text("customer_name"),
+    customerPhone: text("customer_phone"),
+    notes: text("notes").notNull().default(""),
+    rowVersion: integer("row_version").notNull().default(1),
+    idempotencyKey: text("idempotency_key"),
+    idempotencyPayloadHash: text("idempotency_payload_hash"),
+    idempotencyResponse: jsonb("idempotency_response"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -270,12 +277,24 @@ export const orders = pgTable(
       table.organizationId,
       table.externalOrderRef,
     ),
+    uniqueIndex("orders_org_external_ref_lower_uidx").on(
+      table.organizationId,
+      sql`lower(trim(${table.externalOrderRef}))`,
+    ),
+    uniqueIndex("orders_org_idemp_uidx")
+      .on(table.organizationId, table.idempotencyKey)
+      .where(sql`${table.idempotencyKey} IS NOT NULL`),
     foreignKey({
       columns: [table.organizationId, table.importRecordId],
       foreignColumns: [importRecords.organizationId, importRecords.id],
       name: "orders_org_import_record_fk",
     }).onDelete("restrict"),
     index("orders_org_order_date_idx").on(table.organizationId, table.orderDate),
+    index("orders_org_status_date_idx").on(
+      table.organizationId,
+      table.orderStatus,
+      table.orderDate,
+    ),
     check("orders_currency_bdt_chk", sql`${table.currencyCode} = 'BDT'`),
     check("orders_expected_cod_non_neg_chk", sql`${table.expectedCodPoisha} >= 0`),
     check(
@@ -285,6 +304,24 @@ export const orders = pgTable(
     check(
       "orders_external_ref_length_chk",
       sql`length(trim(${table.externalOrderRef})) >= 1`,
+    ),
+    check("orders_row_version_chk", sql`${table.rowVersion} >= 1`),
+    check(
+      "orders_customer_name_len_chk",
+      sql`${table.customerName} IS NULL OR length(trim(${table.customerName})) BETWEEN 1 AND 120`,
+    ),
+    check(
+      "orders_customer_phone_len_chk",
+      sql`${table.customerPhone} IS NULL OR length(trim(${table.customerPhone})) BETWEEN 6 AND 32`,
+    ),
+    check("orders_notes_len_chk", sql`length(${table.notes}) <= 500`),
+    check(
+      "orders_idemp_key_len_chk",
+      sql`${table.idempotencyKey} IS NULL OR length(trim(${table.idempotencyKey})) BETWEEN 8 AND 128`,
+    ),
+    check(
+      "orders_idemp_pair_chk",
+      sql`(${table.idempotencyKey} IS NULL AND ${table.idempotencyPayloadHash} IS NULL) OR (${table.idempotencyKey} IS NOT NULL AND length(${table.idempotencyPayloadHash}) = 64)`,
     ),
   ],
 );

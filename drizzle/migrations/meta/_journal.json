@@ -92,6 +92,20 @@
       "when": 1795946557861,
       "tag": "0012_gateway_membership_read_lock_fix",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1795948433103,
+      "tag": "0013_orders_management_fields",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1795948444915,
+      "tag": "0014_orders_write_gateway_security",
+      "breakpoints": true
     }
   ]
 }

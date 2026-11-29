@@ -28,6 +28,12 @@ import {
   FUTURE_RESERVED_PERMISSIONS,
   roleHasPermission,
 } from "../src/lib/rbac/permissions.ts";
+import {
+  parseBdtFormInputToPoishaString,
+  validateCancelOrderRequest,
+  validateCreateOrderRequest,
+  validateUpdateOrderRequest,
+} from "../src/lib/orders/validation.ts";
 import * as schema from "../src/server/db/schema.ts";
 import {
   isReceiptAllocationRole,
@@ -389,9 +395,9 @@ test("Step 07B API validators, large-bigint decimal serialization, and business 
     ApiValidationError,
   );
 
-  // Active Step 07B RBAC policy
+  // Active Step 07B/07C RBAC policy
   assert.ok(ENFORCED_PERMISSIONS.includes("receipts:allocate"));
-  assert.ok(FUTURE_RESERVED_PERMISSIONS.includes("orders:write"));
+  assert.ok(ENFORCED_PERMISSIONS.includes("orders:write"));
   assert.ok(FUTURE_RESERVED_PERMISSIONS.includes("receipts:write"));
   assert.equal(roleHasPermission("OWNER", "receipts:allocate"), true);
   assert.equal(roleHasPermission("ADMIN", "receipts:allocate"), true);
@@ -401,8 +407,166 @@ test("Step 07B API validators, large-bigint decimal serialization, and business 
   assert.equal(roleHasPermission("OPERATIONS", "receipts:read"), false);
   assert.equal(roleHasPermission("OPERATIONS", "reports:financial:read"), false);
   assert.equal(roleHasPermission("OPERATIONS", "orders:read"), true);
+  assert.equal(roleHasPermission("OPERATIONS", "orders:write"), true);
+  assert.equal(roleHasPermission("OWNER", "orders:write"), true);
+  assert.equal(roleHasPermission("ADMIN", "orders:write"), true);
+  assert.equal(roleHasPermission("FINANCE", "orders:write"), false);
+  assert.equal(roleHasPermission("VIEWER", "orders:write"), false);
   assert.equal(roleHasPermission("OPERATIONS", "shipments:read"), true);
   assert.equal(roleHasPermission("VIEWER", "reports:financial:read"), true);
   assert.equal(roleHasPermission("VIEWER", "receipts:allocate"), false);
 });
+
+test("Step 07C order validation enforces exact poisha strings, strict allowlists against mass assignment, and valid lifecycle payloads", () => {
+  // Valid create with >MAX_SAFE_INTEGER poisha
+  const created = validateCreateOrderRequest(
+    {
+      externalOrderRef: "  ORD-2026-0001  ",
+      orderDate: "2026-11-29",
+      expectedCodPoisha: "900719925474099905",
+      customerName: "  Nadia Rahman ",
+      customerPhone: "+880 1711-000111",
+      notes: "Deliver before 6pm",
+      idempotencyKey: "order-create-key-0001",
+    },
+    null,
+  );
+  assert.equal(created.externalOrderRef, "ORD-2026-0001");
+  assert.equal(created.expectedCodPoisha, BigInt("900719925474099905"));
+  assert.equal(created.customerName, "Nadia Rahman");
+  assert.equal(created.idempotencyKey, "order-create-key-0001");
+
+  // Header idempotency key supported and mismatch rejected
+  const fromHeader = validateCreateOrderRequest(
+    {
+      externalOrderRef: "ORD-HDR-1",
+      orderDate: "2026-11-29",
+      expectedCodPoisha: "0",
+    },
+    "header-idem-key-0001",
+  );
+  assert.equal(fromHeader.expectedCodPoisha, BigInt(0));
+  assert.equal(fromHeader.idempotencyKey, "header-idem-key-0001");
+
+  assert.throws(
+    () =>
+      validateCreateOrderRequest(
+        {
+          externalOrderRef: "ORD-MISMATCH",
+          orderDate: "2026-11-29",
+          expectedCodPoisha: "10000",
+          idempotencyKey: "body-key-12345678",
+        },
+        "header-key-98765432",
+      ),
+    ApiValidationError,
+  );
+
+  // Rejects mass assignment of protected tenant/identity/lifecycle fields
+  for (const forbidden of [
+    { organizationId: "11111111-1111-4111-8111-111111111111" },
+    { createdByUserId: "22222222-2222-4222-8222-222222222222" },
+    { orderStatus: "FULFILLED" },
+    { rowVersion: 99 },
+    { role: "OWNER" },
+  ]) {
+    assert.throws(
+      () =>
+        validateCreateOrderRequest({
+          externalOrderRef: "ORD-MASS-ASSIGN",
+          orderDate: "2026-11-29",
+          expectedCodPoisha: "150000",
+          idempotencyKey: "mass-assign-key-0001",
+          ...forbidden,
+        }),
+      ApiValidationError,
+    );
+  }
+
+  // Rejects numeric floats, negative strings, decimal strings, invalid dates
+  for (const badCod of [1500, "-100", "150.50", "999999999999999999999"]) {
+    assert.throws(
+      () =>
+        validateCreateOrderRequest({
+          externalOrderRef: "ORD-BAD-COD",
+          orderDate: "2026-11-29",
+          expectedCodPoisha: badCod,
+          idempotencyKey: "bad-cod-key-0001",
+        }),
+      ApiValidationError,
+    );
+  }
+
+  assert.throws(
+    () =>
+      validateCreateOrderRequest({
+        externalOrderRef: "ORD-BAD-DATE",
+        orderDate: "2026-02-30",
+        expectedCodPoisha: "10000",
+        idempotencyKey: "bad-date-key-0001",
+      }),
+    ApiValidationError,
+  );
+
+  // Update validation requires rowVersion + at least one mutable field, rejects mass assignment
+  const updated = validateUpdateOrderRequest({
+    rowVersion: 1,
+    customerName: "",
+    orderStatus: "FULFILLED",
+  });
+  assert.equal(updated.rowVersion, 1);
+  assert.equal(updated.customerNameSet, true);
+  assert.equal(updated.customerName, null);
+  assert.equal(updated.orderStatus, "FULFILLED");
+
+  assert.throws(() => validateUpdateOrderRequest({ rowVersion: 1 }), ApiValidationError);
+  assert.throws(
+    () =>
+      validateUpdateOrderRequest({
+        rowVersion: 1,
+        organizationId: "11111111-1111-4111-8111-111111111111",
+        notes: "hack",
+      }),
+    ApiValidationError,
+  );
+
+  // Cancel validation
+  const cancelled = validateCancelOrderRequest({
+    rowVersion: 2,
+    reason: "Customer cancelled before dispatch",
+  });
+  assert.equal(cancelled.rowVersion, 2);
+  assert.equal(cancelled.reason, "Customer cancelled before dispatch");
+  assert.throws(() => validateCancelOrderRequest({ rowVersion: 0 }), ApiValidationError);
+
+  // Exact decimal BDT form parser -> poisha string (no IEEE-754 rounding)
+  assert.equal(parseBdtFormInputToPoishaString("1450.50"), "145050");
+  assert.equal(parseBdtFormInputToPoishaString("9007199254740999.05"), "900719925474099905");
+  assert.equal(parseBdtFormInputToPoishaString("0"), "0");
+  assert.equal(parseBdtFormInputToPoishaString("-5.00"), null);
+  assert.equal(parseBdtFormInputToPoishaString("12.345"), null);
+});
+
+test("Step 07C order migrations 0013 and 0014 enforce immutable delete protection, integrity triggers, and safe SECURITY DEFINER search_path", () => {
+  const m0013 = readFileSync("drizzle/migrations/0013_orders_management_fields.sql", "utf8");
+  const m0014 = readFileSync("drizzle/migrations/0014_orders_write_gateway_security.sql", "utf8");
+
+  assert.match(m0013, /orders_org_external_ref_lower_uidx/i);
+  assert.match(m0013, /orders_org_idemp_uidx/i);
+  assert.match(m0013, /orders_row_version_chk/i);
+
+  // Strip SQL line comments before asserting zero dynamic EXECUTE
+  const stripped0014 = m0014.replace(/--.*$/gm, "");
+  assert.doesNotMatch(stripped0014, /\bEXECUTE\s+(?!FUNCTION\b|PROCEDURE\b)/i);
+  assert.match(m0014, /orders_no_delete_trg/i);
+  assert.match(m0014, /orders_integrity_trg/i);
+  assert.match(m0014, /app_create_order/i);
+  assert.match(m0014, /app_update_order/i);
+  assert.match(m0014, /app_cancel_order/i);
+  assert.match(m0014, /SET search_path = pg_catalog, pg_temp/i);
+  assert.match(m0014, /pg_advisory_xact_lock_shared/i);
+  assert.match(m0014, /clearcod:order-idemp:/i);
+  assert.match(m0014, /clearcod_order_definer/i);
+});
+
 

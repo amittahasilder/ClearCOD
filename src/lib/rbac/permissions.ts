@@ -13,8 +13,8 @@ export type NonOwnerOrganizationRole =
   (typeof NON_OWNER_ASSIGNABLE_ROLES)[number];
 
 /**
- * Currently enforced workspace, team, business read, and receipt allocation
- * permissions (active as of Step 07B).
+ * Currently enforced workspace, team, business read, receipt allocation,
+ * and orders write permissions (active as of Step 07C).
  */
 export type EnforcedPermission =
   | "workspace:read"
@@ -23,6 +23,7 @@ export type EnforcedPermission =
   | "team:manage_invitations"
   | "team:manage_members"
   | "orders:read"
+  | "orders:write"
   | "shipments:read"
   | "settlements:read"
   | "receipts:read"
@@ -31,10 +32,9 @@ export type EnforcedPermission =
 
 /**
  * Reserved operational and financial write permissions kept inactive until
- * their dedicated creation/import milestones (Step 07C+).
+ * their dedicated creation/import milestones (Step 07D+).
  */
 export type FutureReservedPermission =
-  | "orders:write"
   | "shipments:write"
   | "settlements:write"
   | "receipts:write";
@@ -48,6 +48,7 @@ export const ENFORCED_PERMISSIONS: readonly EnforcedPermission[] = [
   "team:manage_invitations",
   "team:manage_members",
   "orders:read",
+  "orders:write",
   "shipments:read",
   "settlements:read",
   "receipts:read",
@@ -56,7 +57,6 @@ export const ENFORCED_PERMISSIONS: readonly EnforcedPermission[] = [
 ] as const;
 
 export const FUTURE_RESERVED_PERMISSIONS: readonly FutureReservedPermission[] = [
-  "orders:write",
   "shipments:write",
   "settlements:write",
   "receipts:write",

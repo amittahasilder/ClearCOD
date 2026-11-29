@@ -1,8 +1,8 @@
 # ClearCOD — Role-Based Access Control (RBAC) Architecture
 
-**Milestone:** Step 06D — Secure Team Management, Member Invitations, and RBAC  
+**Milestones:** Step 06D (Team & RBAC), Step 07B (Core Business APIs & Receipt Allocation), Step 07C (Orders Management)  
 **Target Environment:** Isolated Development Branch (`dev-migration-test`, Neon PostgreSQL 18.7)  
-**Source of Truth:** `src/lib/rbac/permissions.ts`, `src/server/services/organization-context.ts`, `src/server/services/team-management.ts`, `drizzle/migrations/0007_team_management_security.sql`
+**Source of Truth:** `src/lib/rbac/permissions.ts`, `src/server/services/organization-context.ts`, `src/server/services/team-management.ts`, `src/server/services/orders.ts`, `drizzle/migrations/0007_team_management_security.sql`, `0011_permission_sync_hardening.sql`, `0014_orders_write_gateway_security.sql`
 
 ---
 
@@ -13,7 +13,7 @@ ClearCOD uses a **deny-by-default, server-enforced, tenant-scoped RBAC model** b
 1. **Zero Client Trust:** Roles, organization IDs, user IDs, and permissions are never accepted as authoritative from browser state, query strings, request bodies, or unsigned client flags. Every protected route re-resolves the authenticated session (`Better Auth`), verified email status, immutable `public.users` identity mapping, active `public.organization_memberships` status, and role server-side on every request.
 2. **Deny by Default:** Permission checks evaluate an explicit allowlist (`ROLE_PERMISSION_ALLOWLIST`). Any unknown role, missing membership, `SUSPENDED` membership, or unlisted permission returns `false` / `403 Forbidden`.
 3. **Database-Layer Defense in Depth:** Even if an application route had a bug, the `clearcod_app` runtime role holds **zero direct INSERT/UPDATE/DELETE privileges** on `organizations`, `organization_memberships`, `organization_invitations`, `audit_logs`, or any financial table. All team mutations flow exclusively through narrowly scoped `SECURITY DEFINER` functions owned by `clearcod_team_definer` (`NOLOGIN`, `NOSUPERUSER`, `NOBYPASSRLS`) that re-verify caller `ACTIVE` `OWNER` membership inside the database transaction under a per-organization advisory lock.
-4. **No Financial Write Escalation in Step 06D:** Financial tables (`orders`, `shipments`, `settlement_batches`, `settlement_items`, `receipts`, `receipt_allocations`, `couriers`, `import_records`) remain strictly read-only for `clearcod_app`.
+4. **Narrowly Scoped Operational & Financial Write Gateways (Steps 07A–07C):** `clearcod_app` still holds **zero direct table writes** on all 13 `public.*` tables. Authorized mutations flow exclusively through dedicated `SECURITY DEFINER` roles (`clearcod_financial_definer` for receipt allocation and `clearcod_order_definer` for order create/update/cancel), each re-verifying caller permissions inside PostgreSQL under the shared `clearcod:org-team:<org>` advisory lock.
 
 ---
 
@@ -21,35 +21,36 @@ ClearCOD uses a **deny-by-default, server-enforced, tenant-scoped RBAC model** b
 
 ClearCOD defines five organization roles (`OWNER`, `ADMIN`, `FINANCE`, `OPERATIONS`, `VIEWER`).
 
-### 2.1 Currently Enforced Permissions (Step 06D)
+### 2.1 Currently Enforced Permissions (Steps 06D–07C)
 
 These permissions are actively enforced today across server pages, API route handlers, and PostgreSQL `SECURITY DEFINER` routines:
 
 | Permission | OWNER | ADMIN | FINANCE | OPERATIONS | VIEWER | Enforcement Scope |
 | --- | :---: | :---: | :---: | :---: | :---: | --- |
-| `workspace:read` | Allow | Allow | Allow | Allow | Allow | `/dashboard`, workspace switcher, `GET /api/organizations/current` |
+| `workspace:read` | Allow | Allow | Allow | Allow | Allow | `/dashboard`, workspace switcher, `GET /api/organizations/current`, `GET /api/dashboard/summary` |
 | `team:read` | Allow | Allow | Deny | Deny | Deny | `/dashboard/team`, `GET /api/team`, `app_list_organization_team_overview()` |
 | `team:invite` | Allow | Deny | Deny | Deny | Deny | `POST /api/team/invitations`, `app_create_organization_invitation()` |
-| `team:manage_invitations` | Allow | Deny | Deny | Deny | Deny | `POST /api/team/invitations/[id]/resend`, `POST /api/team/invitations/[id]/revoke`, DB definer routines |
-| `team:manage_members` | Allow | Deny | Deny | Deny | Deny | `PATCH /api/team/members/[membershipId]`, `app_manage_organization_member()` |
+| `team:manage_invitations` | Allow | Deny | Deny | Deny | Deny | `POST /api/team/invitations/[id]/resend`, `revoke`, DB definer routines |
+| `team:manage_members` | Allow | Deny | Deny | Deny | Deny | `POST /api/team/members/[membershipId]`, `app_manage_organization_member()` |
+| `orders:read` | Allow | Allow | Allow | Allow | Allow | `/dashboard/orders`, `/dashboard/orders/[id]`, `GET /api/orders`, `GET /api/orders/[id]` |
+| `orders:write` | Allow | Allow | Deny | Allow | Deny | `/dashboard/orders/new`, `/edit`, `POST /api/orders`, `PATCH /api/orders/[id]`, `POST /api/orders/[id]/cancel`, `clearcod_order_definer` gateways |
+| `shipments:read` | Allow | Allow | Allow | Allow | Allow | `GET /api/shipments` |
+| `settlements:read` | Allow | Allow | Allow | Deny | Allow | `GET /api/settlements` |
+| `receipts:read` | Allow | Allow | Allow | Deny | Allow | `GET /api/receipts`, `GET /api/receipt-allocations` |
+| `receipts:allocate` | Allow | Allow | Allow | Deny | Deny | `POST /api/receipt-allocations`, `app_allocate_receipt_to_batch()` |
+| `reports:financial:read` | Allow | Allow | Allow | Deny | Allow | `GET /api/dashboard/summary` financial block & live `/dashboard` financial KPIs |
 
-### 2.2 Future Reserved Permissions (Upcoming Operational & Financial Milestones)
+### 2.2 Future Reserved Permissions (Upcoming Milestones)
 
-These permissions are explicitly modeled in `src/lib/rbac/permissions.ts` (`FutureReservedPermission`) so future milestones adopt consistent boundaries, **without granting any financial database write privileges in Step 06D**:
+These permissions remain reserved in `src/lib/rbac/permissions.ts` (`FutureReservedPermission`) with **no active write paths yet**:
 
 | Reserved Permission | OWNER | ADMIN | FINANCE | OPERATIONS | VIEWER | Planned Module |
 | --- | :---: | :---: | :---: | :---: | :---: | --- |
-| `orders:read` | Reserved | Reserved | Reserved | Reserved | Reserved | Orders ledger |
-| `orders:write` | Reserved | Reserved | Deny | Reserved | Deny | Order imports & management |
-| `shipments:read` | Reserved | Reserved | Reserved | Reserved | Reserved | Courier shipments |
-| `shipments:write` | Reserved | Reserved | Deny | Reserved | Deny | Shipment imports & updates |
-| `settlements:read` | Reserved | Reserved | Reserved | Deny | Reserved | Settlement batches & items |
-| `settlements:write` | Reserved | Reserved | Reserved | Deny | Deny | Settlement imports & reconciliation |
-| `receipts:read` | Reserved | Reserved | Reserved | Deny | Reserved | Bank receipts & allocations |
-| `receipts:write` | Reserved | Reserved | Reserved | Deny | Deny | Receipt recording & allocation |
-| `reports:financial:read` | Reserved | Reserved | Reserved | Deny | Reserved | Financial summary & variance exports |
+| `shipments:write` | Reserved | Reserved | Deny | Reserved | Deny | Shipment creation, courier linkage & updates (Step 07D) |
+| `settlements:write` | Reserved | Reserved | Reserved | Deny | Deny | Settlement batch imports & reconciliation |
+| `receipts:write` | Reserved | Reserved | Reserved | Deny | Deny | Bank receipt recording & reversals |
 
-> **Important Distinction:** `OPERATIONS` is intentionally excluded from `settlements:*`, `receipts:*`, and `reports:financial:read`. `FINANCE` is excluded from `orders:write`, `shipments:write`, and all `team:*` controls. `VIEWER` has zero write permissions anywhere.
+> **Important Distinction:** `OPERATIONS` can manage orders (`orders:read`, `orders:write`) and read shipments (`shipments:read`), but is strictly excluded from `settlements:*`, `receipts:*`, and `reports:financial:read`. `FINANCE` can read orders (`orders:read`) and allocate receipts (`receipts:allocate`), but is strictly excluded from `orders:write`, `shipments:write`, and all `team:*` controls. `VIEWER` has zero write permissions anywhere.
 
 ---
 
@@ -99,15 +100,17 @@ Enforced inside PostgreSQL (`public.app_manage_organization_member`) under trans
 
 ---
 
-## 5. Six-Role PostgreSQL Privilege Separation
+## 5. Eight-Role PostgreSQL Privilege Separation
 
 | PostgreSQL Role | Login | Purpose & Exact Boundaries |
 | --- | :---: | --- |
 | `clearcod_owner` | Yes (Migration Only) | Schema migrations & DDL via `.env.migration.local`. Never used by Next.js runtime. |
 | `clearcod_auth` | Yes (Runtime Auth) | `auth.*` schema only (Better Auth). Zero privileges on `public.*`. |
-| `clearcod_app` | Yes (Runtime App) | `SELECT`-only on the 12 `FORCE RLS` tenant tables + `EXECUTE` on explicitly granted identity (2), onboarding (3), and team (8) `SECURITY DEFINER` functions. Zero direct table writes. Zero access to `public.users`, `auth.*`, or `drizzle.*`. |
+| `clearcod_app` | Yes (Runtime App) | `SELECT`-only on the 12 `FORCE RLS` tenant tables + `EXECUTE` on explicitly granted identity (2), onboarding (3), team (8), receipt-allocation (1), and order-management (3) `SECURITY DEFINER` functions. Zero direct table writes. Zero access to `public.users`, `auth.*`, or `drizzle.*`. |
 | `clearcod_identity_definer` | `NOLOGIN` | Owns 2 identity mapping functions (`public.users` only). `NOSUPERUSER`, `NOBYPASSRLS`. |
 | `clearcod_org_onboarding_definer` | `NOLOGIN` | Owns 3 onboarding/membership lookup functions. `NOSUPERUSER`, `NOBYPASSRLS`. |
 | `clearcod_team_definer` | `NOLOGIN` | Owns 8 team/invitation functions + narrowly scoped `team_definer_invitation_by_token_hash` SELECT policy. `NOSUPERUSER`, `NOBYPASSRLS`. |
+| `clearcod_financial_definer` | `NOLOGIN` | Owns `app_allocate_receipt_to_batch` (`OWNER`/`ADMIN`/`FINANCE` only, idempotent, advisory-locked against `clearcod:org-team:<org>`). `NOSUPERUSER`, `NOBYPASSRLS`. |
+| `clearcod_order_definer` | `NOLOGIN` | Owns `enforce_order_mutation_integrity` (trigger) and `app_create_order`, `app_update_order`, `app_cancel_order` (`OWNER`/`ADMIN`/`OPERATIONS` only, idempotent, row-version locked, advisory-locked against `clearcod:org-team:<org>`). `NOSUPERUSER`, `NOBYPASSRLS`. |
 
 All `SECURITY DEFINER` functions declare `SET search_path = pg_catalog, pg_temp`, use static parameterized SQL (zero dynamic `EXECUTE`), and have `REVOKE ALL ON FUNCTION ... FROM PUBLIC` and `FROM clearcod_auth`.

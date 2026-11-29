@@ -885,7 +885,7 @@ describe("ClearCOD Step 07B — Live Core Business REST API & Authenticated Fina
     assert.equal((sqli.json?.data as { items: unknown[] }).items.length, 0);
 
     // Unsupported HTTP methods -> 405
-    assert.equal((await apiFetch("/api/orders", { method: "POST", jar: ownerA.jar })).res.status, 405);
+    assert.equal((await apiFetch("/api/orders", { method: "DELETE", jar: ownerA.jar })).res.status, 405);
     assert.equal((await apiFetch("/api/receipt-allocations", { method: "DELETE", jar: ownerA.jar })).res.status, 405);
   });
 
