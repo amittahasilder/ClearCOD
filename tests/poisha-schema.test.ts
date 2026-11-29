@@ -14,6 +14,12 @@ import {
   safeNumberPoishaToBigInt,
 } from "../src/server/db/poisha.ts";
 import * as schema from "../src/server/db/schema.ts";
+import {
+  isReceiptAllocationRole,
+  mapDatabaseAllocationError,
+  ReceiptAllocationError,
+  withFinancialConcurrencyRetry,
+} from "../src/server/services/receipt-allocation.ts";
 
 test("parses and formats PostgreSQL BIGINT poisha across positive, zero, negative, and >MAX_SAFE_INTEGER bounds", () => {
   assert.equal(parseDbBigIntPoisha("283000"), BigInt(283_000));
@@ -160,5 +166,92 @@ test("generated SQL migrations enforce tenant-safe FKs, RESTRICT deletes, RLS, a
 
   // Zero hardcoded credentials in migration SQL
   assert.equal(/postgres(?:ql)?:\/\//i.test(initialSql + hardeningSql), false);
+});
+
+test("migrations 0008 and 0009 enforce database-level over-allocation guards, immutability, safe search_path, and PUBLIC revocation", () => {
+  const rowVersionSql = readFileSync(
+    "drizzle/migrations/0008_receipt_row_version.sql",
+    "utf8",
+  );
+  const financialSql = readFileSync(
+    "drizzle/migrations/0009_financial_integrity_and_write_gateway.sql",
+    "utf8",
+  );
+
+  assert.match(rowVersionSql, /ADD COLUMN "row_version" integer DEFAULT 1 NOT NULL/);
+  assert.match(rowVersionSql, /receipts_row_version_chk/);
+
+  // No-delete triggers on financial ledger tables
+  assert.match(financialSql, /CREATE TRIGGER receipts_no_delete_trg/);
+  assert.match(financialSql, /CREATE TRIGGER settlement_batches_no_delete_trg/);
+  assert.match(financialSql, /CREATE TRIGGER receipt_allocations_no_delete_trg/);
+
+  // Database-level balance and parent mutation guards
+  assert.match(financialSql, /CREATE TRIGGER receipt_allocations_balance_guard_trg/);
+  assert.match(financialSql, /CREATE TRIGGER receipts_financial_integrity_trg/);
+  assert.match(financialSql, /CREATE TRIGGER settlement_batches_financial_integrity_trg/);
+  assert.match(financialSql, /CREATE OR REPLACE FUNCTION public\.app_allocate_receipt_to_batch/);
+
+  // Safe search_path (pg_temp last), no dynamic SQL EXECUTE statements, PUBLIC revoked
+  assert.match(financialSql, /SET search_path = pg_catalog, pg_temp/);
+  assert.equal(/\bEXECUTE\s+(?!FUNCTION\b|PROCEDURE\b)/i.test(financialSql), false);
+  assert.match(
+    financialSql,
+    /REVOKE ALL ON FUNCTION public\.app_allocate_receipt_to_batch\(text, uuid, uuid, uuid, bigint, text\) FROM PUBLIC/,
+  );
+  assert.equal(/postgres(?:ql)?:\/\//i.test(rowVersionSql + financialSql), false);
+});
+
+test("receipt allocation RBAC, sanitized error mapping, and bounded concurrency retry behave safely offline", async () => {
+  assert.equal(isReceiptAllocationRole("OWNER"), true);
+  assert.equal(isReceiptAllocationRole("ADMIN"), true);
+  assert.equal(isReceiptAllocationRole("FINANCE"), true);
+  assert.equal(isReceiptAllocationRole("OPERATIONS"), false);
+  assert.equal(isReceiptAllocationRole("VIEWER"), false);
+  assert.equal(isReceiptAllocationRole(null), false);
+
+  const serErr = mapDatabaseAllocationError({ code: "40001", message: "could not serialize access" });
+  assert.equal(serErr.code, "SERIALIZATION_FAILURE");
+  assert.equal(serErr.retryable, true);
+
+  const deadErr = mapDatabaseAllocationError({ code: "40P01", message: "deadlock detected" });
+  assert.equal(deadErr.code, "DEADLOCK_DETECTED");
+  assert.equal(deadErr.retryable, true);
+
+  const overErr = mapDatabaseAllocationError({ code: "P0001", message: "RECEIPT_OVER_ALLOCATION: secret detail" });
+  assert.equal(overErr.code, "RECEIPT_OVER_ALLOCATION");
+  assert.equal(overErr.retryable, false);
+  assert.equal(overErr.message.includes("secret detail"), false);
+
+  // Retries transient 40001 and succeeds on attempt 3
+  let attempts = 0;
+  const recovered = await withFinancialConcurrencyRetry(
+    async () => {
+      attempts += 1;
+      if (attempts < 3) {
+        throw { code: "40001", message: "could not serialize access" };
+      }
+      return "COMMITTED";
+    },
+    { maxRetries: 3, baseDelayMs: 5 },
+  );
+  assert.equal(recovered, "COMMITTED");
+  assert.equal(attempts, 3);
+
+  // Never retries non-retryable business over-allocation error
+  let businessAttempts = 0;
+  await assert.rejects(
+    () =>
+      withFinancialConcurrencyRetry(
+        async () => {
+          businessAttempts += 1;
+          throw new ReceiptAllocationError("RECEIPT_OVER_ALLOCATION", "Over allocated");
+        },
+        { maxRetries: 3, baseDelayMs: 5 },
+      ),
+    (err: unknown) =>
+      err instanceof ReceiptAllocationError && err.code === "RECEIPT_OVER_ALLOCATION",
+  );
+  assert.equal(businessAttempts, 1);
 });
 

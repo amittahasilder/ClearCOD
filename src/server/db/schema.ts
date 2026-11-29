@@ -577,6 +577,7 @@ export const receipts = pgTable(
     amountPoisha: bigint("amount_poisha", { mode: "bigint" }).notNull(),
     paymentChannel: text("payment_channel").notNull(),
     status: text("status").notNull().default("RECORDED"),
+    rowVersion: integer("row_version").notNull().default(1),
     note: text("note").notNull().default(""),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
@@ -609,6 +610,7 @@ export const receipts = pgTable(
     ),
     check("receipts_currency_bdt_chk", sql`${table.currencyCode} = 'BDT'`),
     check("receipts_amount_positive_chk", sql`${table.amountPoisha} > 0`),
+    check("receipts_row_version_chk", sql`${table.rowVersion} >= 1`),
     check(
       "receipts_reference_length_chk",
       sql`length(trim(${table.reference})) BETWEEN 3 AND 80`,

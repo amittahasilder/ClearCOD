@@ -1,0 +1,2 @@
+ALTER TABLE "receipts" ADD COLUMN "row_version" integer DEFAULT 1 NOT NULL;--> statement-breakpoint
+ALTER TABLE "receipts" ADD CONSTRAINT "receipts_row_version_chk" CHECK ("receipts"."row_version" >= 1);

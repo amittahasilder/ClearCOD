@@ -57,6 +57,20 @@
       "when": 1795936342978,
       "tag": "0007_team_management_security",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1795943473459,
+      "tag": "0008_receipt_row_version",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1795943490189,
+      "tag": "0009_financial_integrity_and_write_gateway",
+      "breakpoints": true
     }
   ]
 }
