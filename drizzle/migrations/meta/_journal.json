@@ -1,0 +1,27 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1795862035950,
+      "tag": "0000_initial_clearcod_schema",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1795862038137,
+      "tag": "0001_rls_and_security_hardening",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795866349657,
+      "tag": "0002_better_auth_schema",
+      "breakpoints": true
+    }
+  ]
+}

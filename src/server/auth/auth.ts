@@ -1,0 +1,184 @@
+import "server-only";
+
+import { betterAuth } from "better-auth";
+import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import { nextCookies } from "better-auth/next-js";
+
+import {
+  MAX_PASSWORD_LENGTH,
+  MIN_PASSWORD_LENGTH,
+} from "@/lib/auth/validation";
+import { getAuthDb } from "@/server/auth/auth-db";
+import { betterAuthDrizzleSchema } from "@/server/db/auth-schema";
+import {
+  createEmailDeliveryService,
+  resolveTokenExpirations,
+} from "@/server/email/service";
+
+function resolveAuthConfig() {
+  const secret = (process.env.BETTER_AUTH_SECRET ?? "").trim();
+  if (secret.length < 32) {
+    throw new Error(
+      "BETTER_AUTH_SECRET must be configured with at least 32 characters.",
+    );
+  }
+
+  const rawBaseUrl = (process.env.BETTER_AUTH_URL ?? "").trim();
+  if (!rawBaseUrl) {
+    throw new Error(
+      "BETTER_AUTH_URL must be configured to match the local loopback preview URL.",
+    );
+  }
+
+  let parsedBaseUrl: URL;
+  try {
+    parsedBaseUrl = new URL(rawBaseUrl);
+  } catch {
+    throw new Error("BETTER_AUTH_URL is not a valid URL.");
+  }
+
+  const isLoopbackHost =
+    parsedBaseUrl.hostname === "127.0.0.1" ||
+    parsedBaseUrl.hostname === "localhost";
+
+  // Keep public production registration disabled until production email delivery
+  // and merchant onboarding controls are finalized.
+  const isLocalDevOnly =
+    process.env.NODE_ENV !== "production" && isLoopbackHost;
+
+  const tokenExpirations = resolveTokenExpirations(process.env);
+
+  return {
+    secret,
+    baseURL: parsedBaseUrl.origin,
+    trustedOrigins: [parsedBaseUrl.origin],
+    isLocalDevOnly,
+    useSecureCookies: parsedBaseUrl.protocol === "https:",
+    tokenExpirations,
+  };
+}
+
+function createAuthInstance() {
+  const cfg = resolveAuthConfig();
+  const emailService = createEmailDeliveryService();
+
+  return betterAuth({
+    appName: "ClearCOD",
+    baseURL: cfg.baseURL,
+    secret: cfg.secret,
+    trustedOrigins: cfg.trustedOrigins,
+    database: drizzleAdapter(getAuthDb(), {
+      provider: "pg",
+      schema: betterAuthDrizzleSchema,
+      // Enable PostgreSQL transactions so password reset atomically consumes the
+      // single-use token, revokes all sessions, and updates the password hash.
+      transaction: true,
+    }),
+    emailAndPassword: {
+      enabled: true,
+      minPasswordLength: MIN_PASSWORD_LENGTH,
+      maxPasswordLength: MAX_PASSWORD_LENGTH,
+      // Always require verified email addresses before creating ordinary sessions.
+      requireEmailVerification: true,
+      // Public production sign-up remains disabled outside local loopback dev.
+      disableSignUp: !cfg.isLocalDevOnly,
+      autoSignIn: false,
+      resetPasswordTokenExpiresIn: cfg.tokenExpirations.passwordResetExpiresIn,
+      revokeSessionsOnPasswordReset: true,
+      sendResetPassword: async ({ user, url }) => {
+        await emailService.sendPasswordResetEmail({
+          recipientName: user.name,
+          recipientEmail: user.email,
+          resetUrl: url,
+          expiresInSeconds: cfg.tokenExpirations.passwordResetExpiresIn,
+        });
+      },
+      onPasswordReset: async ({ user }) => {
+        try {
+          const changedAtUtc =
+            new Date().toISOString().replace("T", " ").slice(0, 19) + " UTC";
+          await emailService.sendPasswordChangedNotification({
+            recipientName: user.name,
+            recipientEmail: user.email,
+            changedAtUtc,
+          });
+        } catch {
+          // Security notification delivery failure must not roll back an
+          // already-committed password reset. Never log sensitive fields.
+        }
+      },
+    },
+    emailVerification: {
+      sendOnSignUp: true,
+      sendOnSignIn: false,
+      autoSignInAfterVerification: false,
+      expiresIn: cfg.tokenExpirations.emailVerificationExpiresIn,
+      sendVerificationEmail: async ({ user, url }) => {
+        await emailService.sendVerificationEmail({
+          recipientName: user.name,
+          recipientEmail: user.email,
+          verificationUrl: url,
+          expiresInSeconds: cfg.tokenExpirations.emailVerificationExpiresIn,
+        });
+      },
+    },
+    session: {
+      expiresIn: 60 * 60 * 24 * 7, // 7 days
+      updateAge: 60 * 60 * 24, // 24 hours
+      cookieCache: {
+        // Always verify sessions server-side against auth.session in PostgreSQL
+        enabled: false,
+      },
+    },
+    rateLimit: {
+      enabled: true,
+      storage: "database",
+      window: 60,
+      max: 30,
+      customRules: {
+        "/sign-in/email": {
+          window: 60,
+          max: 10,
+        },
+        "/sign-up/email": {
+          window: 60,
+          max: 10,
+        },
+        "/send-verification-email": {
+          window: 60,
+          max: 3,
+        },
+        "/request-password-reset": {
+          window: 60,
+          max: 5,
+        },
+        "/reset-password": {
+          window: 60,
+          max: 10,
+        },
+      },
+    },
+    advanced: {
+      useSecureCookies: cfg.useSecureCookies,
+      defaultCookieAttributes: {
+        httpOnly: true,
+        sameSite: "lax",
+        path: "/",
+      },
+    },
+    plugins: [nextCookies()],
+  });
+}
+
+type ClearCodAuth = ReturnType<typeof createAuthInstance>;
+
+const globalForAuth = globalThis as unknown as {
+  __clearcodAuthInstance?: ClearCodAuth;
+};
+
+export function getAuth(): ClearCodAuth {
+  if (!globalForAuth.__clearcodAuthInstance) {
+    globalForAuth.__clearcodAuthInstance = createAuthInstance();
+  }
+  return globalForAuth.__clearcodAuthInstance;
+}

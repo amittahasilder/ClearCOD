@@ -34,12 +34,14 @@ yarn-error.log*
 /tmp/
 /temp/
 *.tmp
+/.tmp-email-capture/
 
-# environment secret files (keep .env.example tracked)
+# environment secret files (keep .env.example and .env.migration.example tracked)
 .env
 .env.local
 .env.*
 !.env.example
+!.env.migration.example
 
 # private database exports and backups (keep drizzle/migrations/*.sql trackable)
 *.dump

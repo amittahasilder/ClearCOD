@@ -1,0 +1,721 @@
+import { sql } from "drizzle-orm";
+import {
+  bigint,
+  boolean,
+  char,
+  check,
+  date,
+  foreignKey,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  text,
+  timestamp,
+  unique,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
+
+/**
+ * ClearCOD Multi-Tenant PostgreSQL MVP Schema (12 Essential Tables)
+ *
+ * Security & Financial Invariants:
+ * 1. Every tenant-owned parent table exposes UNIQUE (organization_id, id).
+ * 2. Every tenant-owned child table enforces composite foreign keys (organization_id, parent_id)
+ *    with ON DELETE RESTRICT, making cross-tenant references and cascading financial deletes impossible.
+ * 3. Monetary amounts are stored strictly as PostgreSQL BIGINT integer poisha (1 BDT = 100 poisha).
+ * 4. Signed net settlements & adjustments are distinguished from non-negative fees and positive receipts.
+ * 5. Row-Level Security (RLS) policies, fail-closed tenant context, and append-only audit_logs triggers
+ *    are enforced in the companion reviewed security SQL migration (drizzle/migrations/0001_*).
+ */
+
+// ---------------------------------------------------------------------------
+// 1. users
+// ---------------------------------------------------------------------------
+export const users = pgTable(
+  "users",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    email: text("email").notNull(),
+    fullName: text("full_name").notNull(),
+    passwordHash: text("password_hash"),
+    isActive: boolean("is_active").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("users_email_lower_uidx").on(sql`lower(${table.email})`),
+    check("users_email_length_chk", sql`length(trim(${table.email})) > 3`),
+    check(
+      "users_full_name_length_chk",
+      sql`length(trim(${table.fullName})) >= 1`,
+    ),
+  ],
+);
+
+// ---------------------------------------------------------------------------
+// 2. organizations
+// ---------------------------------------------------------------------------
+export const organizations = pgTable(
+  "organizations",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    name: text("name").notNull(),
+    slug: text("slug").notNull(),
+    currencyCode: char("currency_code", { length: 3 }).notNull().default("BDT"),
+    timezone: text("timezone").notNull().default("Asia/Dhaka"),
+    isActive: boolean("is_active").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("organizations_slug_lower_uidx").on(sql`lower(${table.slug})`),
+    check("organizations_name_length_chk", sql`length(trim(${table.name})) >= 2`),
+    check("organizations_currency_bdt_chk", sql`${table.currencyCode} = 'BDT'`),
+    check(
+      "organizations_slug_format_chk",
+      sql`${table.slug} ~ '^[a-z0-9]+(?:-[a-z0-9]+)*$'`,
+    ),
+  ],
+);
+
+// ---------------------------------------------------------------------------
+// 3. organization_memberships
+// ---------------------------------------------------------------------------
+export const organizationMemberships = pgTable(
+  "organization_memberships",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "restrict" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    role: text("role").notNull(),
+    status: text("status").notNull().default("ACTIVE"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    unique("organization_memberships_org_user_uq").on(
+      table.organizationId,
+      table.userId,
+    ),
+    index("organization_memberships_user_status_idx").on(
+      table.userId,
+      table.status,
+    ),
+    check(
+      "organization_memberships_role_chk",
+      sql`${table.role} IN ('OWNER', 'ADMIN', 'FINANCE', 'OPERATIONS', 'VIEWER')`,
+    ),
+    check(
+      "organization_memberships_status_chk",
+      sql`${table.status} IN ('ACTIVE', 'INVITED', 'SUSPENDED')`,
+    ),
+  ],
+);
+
+// ---------------------------------------------------------------------------
+// 4. couriers
+// ---------------------------------------------------------------------------
+export const couriers = pgTable(
+  "couriers",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "restrict" }),
+    code: text("code").notNull(),
+    displayName: text("display_name").notNull(),
+    isActive: boolean("is_active").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    unique("couriers_org_id_uq").on(table.organizationId, table.id),
+    uniqueIndex("couriers_org_code_lower_uidx").on(
+      table.organizationId,
+      sql`lower(${table.code})`,
+    ),
+    check("couriers_code_length_chk", sql`length(trim(${table.code})) >= 2`),
+    check(
+      "couriers_display_name_length_chk",
+      sql`length(trim(${table.displayName})) >= 2`,
+    ),
+  ],
+);
+
+// ---------------------------------------------------------------------------
+// 5. import_records
+// ---------------------------------------------------------------------------
+export const importRecords = pgTable(
+  "import_records",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "restrict" }),
+    uploadedByUserId: uuid("uploaded_by_user_id").notNull(),
+    courierId: uuid("courier_id"),
+    importType: text("import_type").notNull(),
+    originalFilename: text("original_filename").notNull(),
+    fileSha256: char("file_sha256", { length: 64 }).notNull(),
+    rowCount: integer("row_count").notNull().default(0),
+    status: text("status").notNull().default("PENDING"),
+    errorSummary: text("error_summary"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    processedAt: timestamp("processed_at", { withTimezone: true }),
+  },
+  (table) => [
+    unique("import_records_org_id_uq").on(table.organizationId, table.id),
+    // Guarantees the uploader belongs to the same organization
+    foreignKey({
+      columns: [table.organizationId, table.uploadedByUserId],
+      foreignColumns: [
+        organizationMemberships.organizationId,
+        organizationMemberships.userId,
+      ],
+      name: "import_records_org_uploader_fk",
+    }).onDelete("restrict"),
+    foreignKey({
+      columns: [table.organizationId, table.courierId],
+      foreignColumns: [couriers.organizationId, couriers.id],
+      name: "import_records_org_courier_fk",
+    }).onDelete("restrict"),
+    // Prevents duplicate active/processed imports of the same file while permitting retry of FAILED uploads
+    uniqueIndex("import_records_dedupe_uidx")
+      .on(table.organizationId, table.importType, table.fileSha256)
+      .where(sql`${table.status} IN ('PENDING', 'PROCESSED')`),
+    index("import_records_org_created_idx").on(
+      table.organizationId,
+      table.createdAt,
+    ),
+    check(
+      "import_records_type_chk",
+      sql`${table.importType} IN ('ORDERS', 'SHIPMENTS', 'SETTLEMENT_STATEMENT')`,
+    ),
+    check(
+      "import_records_status_chk",
+      sql`${table.status} IN ('PENDING', 'PROCESSED', 'FAILED', 'SUPERSEDED')`,
+    ),
+    check(
+      "import_records_sha256_format_chk",
+      sql`${table.fileSha256} ~ '^[a-f0-9]{64}$'`,
+    ),
+    check("import_records_row_count_chk", sql`${table.rowCount} >= 0`),
+    check(
+      "import_records_filename_length_chk",
+      sql`length(trim(${table.originalFilename})) >= 1`,
+    ),
+  ],
+);
+
+// ---------------------------------------------------------------------------
+// 6. orders
+// ---------------------------------------------------------------------------
+export const orders = pgTable(
+  "orders",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "restrict" }),
+    importRecordId: uuid("import_record_id"),
+    externalOrderRef: text("external_order_ref").notNull(),
+    orderDate: date("order_date", { mode: "string" }).notNull(),
+    currencyCode: char("currency_code", { length: 3 }).notNull().default("BDT"),
+    expectedCodPoisha: bigint("expected_cod_poisha", { mode: "bigint" }).notNull(),
+    orderStatus: text("order_status").notNull().default("OPEN"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    unique("orders_org_id_uq").on(table.organizationId, table.id),
+    unique("orders_org_external_ref_uq").on(
+      table.organizationId,
+      table.externalOrderRef,
+    ),
+    foreignKey({
+      columns: [table.organizationId, table.importRecordId],
+      foreignColumns: [importRecords.organizationId, importRecords.id],
+      name: "orders_org_import_record_fk",
+    }).onDelete("restrict"),
+    index("orders_org_order_date_idx").on(table.organizationId, table.orderDate),
+    check("orders_currency_bdt_chk", sql`${table.currencyCode} = 'BDT'`),
+    check("orders_expected_cod_non_neg_chk", sql`${table.expectedCodPoisha} >= 0`),
+    check(
+      "orders_status_chk",
+      sql`${table.orderStatus} IN ('OPEN', 'FULFILLED', 'CANCELLED')`,
+    ),
+    check(
+      "orders_external_ref_length_chk",
+      sql`length(trim(${table.externalOrderRef})) >= 1`,
+    ),
+  ],
+);
+
+// ---------------------------------------------------------------------------
+// 7. shipments
+// ---------------------------------------------------------------------------
+export const shipments = pgTable(
+  "shipments",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "restrict" }),
+    orderId: uuid("order_id"),
+    courierId: uuid("courier_id").notNull(),
+    importRecordId: uuid("import_record_id"),
+    consignmentId: text("consignment_id").notNull(),
+    status: text("status").notNull(),
+    dispatchDate: date("dispatch_date", { mode: "string" }).notNull(),
+    statusDate: date("status_date", { mode: "string" }),
+    routeZone: text("route_zone"),
+    currencyCode: char("currency_code", { length: 3 }).notNull().default("BDT"),
+    codCollectedPoisha: bigint("cod_collected_poisha", { mode: "bigint" })
+      .notNull()
+      .default(sql`0`),
+    deliveryChargePoisha: bigint("delivery_charge_poisha", { mode: "bigint" })
+      .notNull()
+      .default(sql`0`),
+    returnChargePoisha: bigint("return_charge_poisha", { mode: "bigint" })
+      .notNull()
+      .default(sql`0`),
+    otherChargePoisha: bigint("other_charge_poisha", { mode: "bigint" })
+      .notNull()
+      .default(sql`0`),
+    // Signed adjustment: positive for credit/refund to merchant, negative for extra fee/deduction
+    adjustmentPoisha: bigint("adjustment_poisha", { mode: "bigint" })
+      .notNull()
+      .default(sql`0`),
+    note: text("note").notNull().default(""),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    unique("shipments_org_id_uq").on(table.organizationId, table.id),
+    unique("shipments_org_courier_consignment_uq").on(
+      table.organizationId,
+      table.courierId,
+      table.consignmentId,
+    ),
+    foreignKey({
+      columns: [table.organizationId, table.orderId],
+      foreignColumns: [orders.organizationId, orders.id],
+      name: "shipments_org_order_fk",
+    }).onDelete("restrict"),
+    foreignKey({
+      columns: [table.organizationId, table.courierId],
+      foreignColumns: [couriers.organizationId, couriers.id],
+      name: "shipments_org_courier_fk",
+    }).onDelete("restrict"),
+    foreignKey({
+      columns: [table.organizationId, table.importRecordId],
+      foreignColumns: [importRecords.organizationId, importRecords.id],
+      name: "shipments_org_import_record_fk",
+    }).onDelete("restrict"),
+    index("shipments_org_status_dispatch_idx").on(
+      table.organizationId,
+      table.status,
+      table.dispatchDate,
+    ),
+    index("shipments_org_order_idx").on(table.organizationId, table.orderId),
+    check("shipments_currency_bdt_chk", sql`${table.currencyCode} = 'BDT'`),
+    check(
+      "shipments_status_chk",
+      sql`${table.status} IN ('DISPATCHED', 'DELIVERED', 'PARTIAL_DELIVERED', 'RETURNED', 'CANCELLED')`,
+    ),
+    check(
+      "shipments_cod_non_neg_chk",
+      sql`${table.codCollectedPoisha} >= 0`,
+    ),
+    check(
+      "shipments_delivery_charge_non_neg_chk",
+      sql`${table.deliveryChargePoisha} >= 0`,
+    ),
+    check(
+      "shipments_return_charge_non_neg_chk",
+      sql`${table.returnChargePoisha} >= 0`,
+    ),
+    check(
+      "shipments_other_charge_non_neg_chk",
+      sql`${table.otherChargePoisha} >= 0`,
+    ),
+    check(
+      "shipments_status_date_order_chk",
+      sql`${table.statusDate} IS NULL OR ${table.statusDate} >= ${table.dispatchDate}`,
+    ),
+    check(
+      "shipments_consignment_length_chk",
+      sql`length(trim(${table.consignmentId})) >= 1`,
+    ),
+  ],
+);
+
+// ---------------------------------------------------------------------------
+// 8. settlement_batches
+// ---------------------------------------------------------------------------
+export const settlementBatches = pgTable(
+  "settlement_batches",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "restrict" }),
+    courierId: uuid("courier_id").notNull(),
+    importRecordId: uuid("import_record_id"),
+    externalBatchRef: text("external_batch_ref").notNull(),
+    periodStart: date("period_start", { mode: "string" }).notNull(),
+    periodEnd: date("period_end", { mode: "string" }).notNull(),
+    statementDate: date("statement_date", { mode: "string" }).notNull(),
+    currencyCode: char("currency_code", { length: 3 }).notNull().default("BDT"),
+    // Signed BIGINT: net courier-reported settlement may be negative if return charges exceed COD
+    courierReportedSettlementPoisha: bigint(
+      "courier_reported_settlement_poisha",
+      { mode: "bigint" },
+    ).notNull(),
+    status: text("status").notNull().default("OPEN"),
+    rowVersion: integer("row_version").notNull().default(1),
+    notes: text("notes").notNull().default(""),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    unique("settlement_batches_org_id_uq").on(table.organizationId, table.id),
+    unique("settlement_batches_org_courier_ref_uq").on(
+      table.organizationId,
+      table.courierId,
+      table.externalBatchRef,
+    ),
+    foreignKey({
+      columns: [table.organizationId, table.courierId],
+      foreignColumns: [couriers.organizationId, couriers.id],
+      name: "settlement_batches_org_courier_fk",
+    }).onDelete("restrict"),
+    foreignKey({
+      columns: [table.organizationId, table.importRecordId],
+      foreignColumns: [importRecords.organizationId, importRecords.id],
+      name: "settlement_batches_org_import_record_fk",
+    }).onDelete("restrict"),
+    index("settlement_batches_org_statement_date_idx").on(
+      table.organizationId,
+      table.statementDate,
+    ),
+    index("settlement_batches_org_status_idx").on(
+      table.organizationId,
+      table.status,
+    ),
+    check(
+      "settlement_batches_currency_bdt_chk",
+      sql`${table.currencyCode} = 'BDT'`,
+    ),
+    check(
+      "settlement_batches_period_order_chk",
+      sql`${table.periodEnd} >= ${table.periodStart}`,
+    ),
+    check(
+      "settlement_batches_status_chk",
+      sql`${table.status} IN ('OPEN', 'PARTIALLY_CONFIRMED', 'CONFIRMED', 'DISPUTED', 'CLOSED')`,
+    ),
+    check("settlement_batches_row_version_chk", sql`${table.rowVersion} >= 1`),
+    check(
+      "settlement_batches_external_ref_length_chk",
+      sql`length(trim(${table.externalBatchRef})) >= 1`,
+    ),
+  ],
+);
+
+// ---------------------------------------------------------------------------
+// 9. settlement_items
+// ---------------------------------------------------------------------------
+export const settlementItems = pgTable(
+  "settlement_items",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "restrict" }),
+    settlementBatchId: uuid("settlement_batch_id").notNull(),
+    shipmentId: uuid("shipment_id").notNull(),
+    // Immutable calculation input snapshot at settlement ingestion time
+    expectedCodPoisha: bigint("expected_cod_poisha", {
+      mode: "bigint",
+    }).notNull(),
+    expectedDeliveryChargePoisha: bigint("expected_delivery_charge_poisha", {
+      mode: "bigint",
+    })
+      .notNull()
+      .default(sql`0`),
+    expectedReturnChargePoisha: bigint("expected_return_charge_poisha", {
+      mode: "bigint",
+    })
+      .notNull()
+      .default(sql`0`),
+    expectedOtherChargePoisha: bigint("expected_other_charge_poisha", {
+      mode: "bigint",
+    })
+      .notNull()
+      .default(sql`0`),
+    // Signed adjustment snapshot: positive credit or negative fee/deduction
+    expectedAdjustmentPoisha: bigint("expected_adjustment_poisha", {
+      mode: "bigint",
+    })
+      .notNull()
+      .default(sql`0`),
+    // Nullable signed BIGINT: only populated when courier provides itemized line net; never invented
+    courierReportedNetPoisha: bigint("courier_reported_net_poisha", {
+      mode: "bigint",
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    unique("settlement_items_org_id_uq").on(table.organizationId, table.id),
+    unique("settlement_items_org_batch_shipment_uq").on(
+      table.organizationId,
+      table.settlementBatchId,
+      table.shipmentId,
+    ),
+    foreignKey({
+      columns: [table.organizationId, table.settlementBatchId],
+      foreignColumns: [settlementBatches.organizationId, settlementBatches.id],
+      name: "settlement_items_org_batch_fk",
+    }).onDelete("restrict"),
+    foreignKey({
+      columns: [table.organizationId, table.shipmentId],
+      foreignColumns: [shipments.organizationId, shipments.id],
+      name: "settlement_items_org_shipment_fk",
+    }).onDelete("restrict"),
+    index("settlement_items_org_batch_idx").on(
+      table.organizationId,
+      table.settlementBatchId,
+    ),
+    index("settlement_items_org_shipment_idx").on(
+      table.organizationId,
+      table.shipmentId,
+    ),
+    check(
+      "settlement_items_expected_cod_non_neg_chk",
+      sql`${table.expectedCodPoisha} >= 0`,
+    ),
+    check(
+      "settlement_items_expected_delivery_non_neg_chk",
+      sql`${table.expectedDeliveryChargePoisha} >= 0`,
+    ),
+    check(
+      "settlement_items_expected_return_non_neg_chk",
+      sql`${table.expectedReturnChargePoisha} >= 0`,
+    ),
+    check(
+      "settlement_items_expected_other_non_neg_chk",
+      sql`${table.expectedOtherChargePoisha} >= 0`,
+    ),
+  ],
+);
+
+// ---------------------------------------------------------------------------
+// 10. receipts
+// ---------------------------------------------------------------------------
+export const receipts = pgTable(
+  "receipts",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "restrict" }),
+    courierId: uuid("courier_id").notNull(),
+    recordedByUserId: uuid("recorded_by_user_id").notNull(),
+    reference: text("reference").notNull(),
+    receivedDate: date("received_date", { mode: "string" }).notNull(),
+    currencyCode: char("currency_code", { length: 3 }).notNull().default("BDT"),
+    // Cash deposits received by merchant are strictly positive; reversals use status = 'REVERSED'
+    amountPoisha: bigint("amount_poisha", { mode: "bigint" }).notNull(),
+    paymentChannel: text("payment_channel").notNull(),
+    status: text("status").notNull().default("RECORDED"),
+    note: text("note").notNull().default(""),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    reversedAt: timestamp("reversed_at", { withTimezone: true }),
+  },
+  (table) => [
+    unique("receipts_org_id_uq").on(table.organizationId, table.id),
+    foreignKey({
+      columns: [table.organizationId, table.courierId],
+      foreignColumns: [couriers.organizationId, couriers.id],
+      name: "receipts_org_courier_fk",
+    }).onDelete("restrict"),
+    // Guarantees the recorder belongs to the same organization
+    foreignKey({
+      columns: [table.organizationId, table.recordedByUserId],
+      foreignColumns: [
+        organizationMemberships.organizationId,
+        organizationMemberships.userId,
+      ],
+      name: "receipts_org_recorder_fk",
+    }).onDelete("restrict"),
+    // Case-insensitive, whitespace-trimmed uniqueness on active recorded receipts
+    uniqueIndex("receipts_org_ref_active_uidx")
+      .on(table.organizationId, sql`lower(trim(${table.reference}))`)
+      .where(sql`${table.status} = 'RECORDED'`),
+    index("receipts_org_received_date_idx").on(
+      table.organizationId,
+      table.receivedDate,
+    ),
+    check("receipts_currency_bdt_chk", sql`${table.currencyCode} = 'BDT'`),
+    check("receipts_amount_positive_chk", sql`${table.amountPoisha} > 0`),
+    check(
+      "receipts_reference_length_chk",
+      sql`length(trim(${table.reference})) BETWEEN 3 AND 80`,
+    ),
+    check(
+      "receipts_channel_chk",
+      sql`${table.paymentChannel} IN ('BANK_TRANSFER', 'MFS', 'CASH', 'OTHER')`,
+    ),
+    check(
+      "receipts_status_chk",
+      sql`${table.status} IN ('RECORDED', 'REVERSED')`,
+    ),
+    check(
+      "receipts_reversed_at_chk",
+      sql`(${table.status} = 'REVERSED' AND ${table.reversedAt} IS NOT NULL) OR (${table.status} = 'RECORDED' AND ${table.reversedAt} IS NULL)`,
+    ),
+  ],
+);
+
+// ---------------------------------------------------------------------------
+// 11. receipt_allocations
+// ---------------------------------------------------------------------------
+export const receiptAllocations = pgTable(
+  "receipt_allocations",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "restrict" }),
+    receiptId: uuid("receipt_id").notNull(),
+    settlementBatchId: uuid("settlement_batch_id").notNull(),
+    allocatedPoisha: bigint("allocated_poisha", { mode: "bigint" }).notNull(),
+    allocatedByUserId: uuid("allocated_by_user_id").notNull(),
+    status: text("status").notNull().default("ACTIVE"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    reversedAt: timestamp("reversed_at", { withTimezone: true }),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.organizationId, table.receiptId],
+      foreignColumns: [receipts.organizationId, receipts.id],
+      name: "receipt_allocations_org_receipt_fk",
+    }).onDelete("restrict"),
+    foreignKey({
+      columns: [table.organizationId, table.settlementBatchId],
+      foreignColumns: [settlementBatches.organizationId, settlementBatches.id],
+      name: "receipt_allocations_org_batch_fk",
+    }).onDelete("restrict"),
+    foreignKey({
+      columns: [table.organizationId, table.allocatedByUserId],
+      foreignColumns: [
+        organizationMemberships.organizationId,
+        organizationMemberships.userId,
+      ],
+      name: "receipt_allocations_org_allocator_fk",
+    }).onDelete("restrict"),
+    // Prevents duplicate active allocation of the same receipt to the same settlement batch
+    uniqueIndex("receipt_allocations_active_pair_uidx")
+      .on(table.organizationId, table.receiptId, table.settlementBatchId)
+      .where(sql`${table.status} = 'ACTIVE'`),
+    index("receipt_allocations_org_batch_active_idx")
+      .on(table.organizationId, table.settlementBatchId)
+      .where(sql`${table.status} = 'ACTIVE'`),
+    index("receipt_allocations_org_receipt_active_idx")
+      .on(table.organizationId, table.receiptId)
+      .where(sql`${table.status} = 'ACTIVE'`),
+    check(
+      "receipt_allocations_amount_positive_chk",
+      sql`${table.allocatedPoisha} > 0`,
+    ),
+    check(
+      "receipt_allocations_status_chk",
+      sql`${table.status} IN ('ACTIVE', 'REVERSED')`,
+    ),
+    check(
+      "receipt_allocations_reversed_at_chk",
+      sql`(${table.status} = 'REVERSED' AND ${table.reversedAt} IS NOT NULL) OR (${table.status} = 'ACTIVE' AND ${table.reversedAt} IS NULL)`,
+    ),
+  ],
+);
+
+// ---------------------------------------------------------------------------
+// 12. audit_logs (Append-Only — UPDATE & DELETE blocked via trigger & grants)
+// ---------------------------------------------------------------------------
+export const auditLogs = pgTable(
+  "audit_logs",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "restrict" }),
+    actorUserId: uuid("actor_user_id").references(() => users.id, {
+      onDelete: "restrict",
+    }),
+    action: text("action").notNull(),
+    entityType: text("entity_type").notNull(),
+    entityId: uuid("entity_id"),
+    requestId: text("request_id"),
+    beforeState: jsonb("before_state"),
+    afterState: jsonb("after_state"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("audit_logs_org_created_idx").on(table.organizationId, table.createdAt),
+    index("audit_logs_org_entity_idx").on(
+      table.organizationId,
+      table.entityType,
+      table.entityId,
+    ),
+    check("audit_logs_action_length_chk", sql`length(trim(${table.action})) >= 2`),
+    check(
+      "audit_logs_entity_type_length_chk",
+      sql`length(trim(${table.entityType})) >= 2`,
+    ),
+  ],
+);

@@ -1,0 +1,251 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  isSafeAuthCallbackDestination,
+  sanitizeInternalRedirect,
+  validateEmailAddress,
+  validateLoginInput,
+  validatePasswordResetInput,
+  validatePasswordStrength,
+  validateRegistrationInput,
+} from "../src/lib/auth/validation.ts";
+import { betterAuthDrizzleSchema } from "../src/server/db/auth-schema.ts";
+import { createEmailDeliveryService } from "../src/server/email/delivery.ts";
+import {
+  buildPasswordChangedNotification,
+  buildPasswordResetEmail,
+  buildVerificationEmail,
+} from "../src/server/email/templates.ts";
+import {
+  EmailConfigurationError,
+  EmailServiceUnavailableError,
+  preflightEmailDelivery,
+  resolveEmailTransportPolicy,
+  resolveTokenExpirations,
+} from "../src/server/email/transport-policy.ts";
+
+test("validates registration inputs and rejects weak passwords, invalid emails, and mismatched confirmations", () => {
+  const valid = validateRegistrationInput({
+    name: "  Tariq Hasan  ",
+    email: "  Tariq@Example.COM ",
+    password: "StrongPassword123",
+    confirmPassword: "StrongPassword123",
+  });
+  assert.equal(valid.ok, true);
+  assert.equal(valid.normalized?.name, "Tariq Hasan");
+  assert.equal(valid.normalized?.email, "tariq@example.com");
+
+  // Weak passwords
+  assert.ok(validatePasswordStrength("Short1"));
+  assert.ok(validatePasswordStrength("alllowercase123"));
+  assert.ok(validatePasswordStrength("ALLUPPERCASE123"));
+  assert.ok(validatePasswordStrength("NoDigitsHereAtAll"));
+  assert.equal(validatePasswordStrength("ValidPass123"), null);
+
+  // Invalid email & mismatched confirmation
+  const invalid = validateRegistrationInput({
+    name: "A",
+    email: "not-an-email",
+    password: "weak",
+    confirmPassword: "different",
+  });
+  assert.equal(invalid.ok, false);
+  assert.ok(invalid.fieldErrors.name);
+  assert.ok(invalid.fieldErrors.email);
+  assert.ok(invalid.fieldErrors.password);
+  assert.ok(invalid.fieldErrors.confirmPassword);
+});
+
+test("validates login, email-only, and password-reset inputs cleanly", () => {
+  assert.equal(
+    validateLoginInput({ email: "user@example.com", password: "Secret1234" }).ok,
+    true,
+  );
+  const bad = validateLoginInput({ email: "bad", password: "" });
+  assert.equal(bad.ok, false);
+  assert.ok(bad.fieldErrors.email);
+  assert.ok(bad.fieldErrors.password);
+
+  assert.equal(validateEmailAddress("  USER@Example.com ").normalized, "user@example.com");
+  assert.equal(validateEmailAddress("invalid").ok, false);
+
+  assert.equal(
+    validatePasswordResetInput({
+      password: "NewStrongPassword9",
+      confirmPassword: "NewStrongPassword9",
+    }).ok,
+    true,
+  );
+  const badReset = validatePasswordResetInput({
+    password: "weak",
+    confirmPassword: "other",
+  });
+  assert.equal(badReset.ok, false);
+  assert.ok(badReset.fieldErrors.password);
+  assert.ok(badReset.fieldErrors.confirmPassword);
+});
+
+test("blocks open redirects and untrusted auth callback destinations", () => {
+  assert.equal(sanitizeInternalRedirect("/account"), "/account");
+  assert.equal(sanitizeInternalRedirect("/demo"), "/demo");
+
+  assert.equal(sanitizeInternalRedirect("https://evil.example.com"), "/account");
+  assert.equal(sanitizeInternalRedirect("http://evil.example.com"), "/account");
+  assert.equal(sanitizeInternalRedirect("//evil.example.com"), "/account");
+  assert.equal(sanitizeInternalRedirect("/\\evil.example.com"), "/account");
+  assert.equal(sanitizeInternalRedirect("javascript:alert(1)"), "/account");
+  assert.equal(sanitizeInternalRedirect("/account\r\nSet-Cookie: a=1"), "/account");
+  assert.equal(sanitizeInternalRedirect(null), "/account");
+
+  const trusted = "http://127.0.0.1:3001";
+  assert.equal(isSafeAuthCallbackDestination("/verify-email?verified=1", trusted), true);
+  assert.equal(isSafeAuthCallbackDestination("http://127.0.0.1:3001/reset-password", trusted), true);
+  assert.equal(isSafeAuthCallbackDestination("https://evil.example.com/phish", trusted), false);
+  assert.equal(isSafeAuthCallbackDestination("//evil.example.com/phish", trusted), false);
+  assert.equal(isSafeAuthCallbackDestination("/\\evil.example.com", trusted), false);
+  assert.equal(isSafeAuthCallbackDestination("javascript:alert(1)", trusted), false);
+});
+
+test("exports all 5 Better Auth tables in the dedicated auth Drizzle schema", () => {
+  for (const key of [
+    "user",
+    "session",
+    "account",
+    "verification",
+    "rateLimit",
+  ] as const) {
+    assert.ok(key in betterAuthDrizzleSchema, `Missing auth schema key: ${key}`);
+  }
+});
+
+test("email transport policy forbids test-capture in production and fails closed without configuration", async () => {
+  // 1. Test-only transport MUST be rejected in production even if explicitly flagged
+  assert.throws(
+    () =>
+      resolveEmailTransportPolicy({
+        NODE_ENV: "production",
+        EMAIL_TRANSPORT: "test-capture",
+        CLEARCOD_ALLOW_TEST_EMAIL_TRANSPORT: "true",
+        BETTER_AUTH_URL: "http://127.0.0.1:3001",
+      }),
+    EmailConfigurationError,
+  );
+
+  // 2. Test-only transport MUST be rejected for non-loopback URLs
+  assert.throws(
+    () =>
+      resolveEmailTransportPolicy({
+        NODE_ENV: "development",
+        EMAIL_TRANSPORT: "test-capture",
+        CLEARCOD_ALLOW_TEST_EMAIL_TRANSPORT: "true",
+        BETTER_AUTH_URL: "https://app.clearcod.example",
+      }),
+    EmailConfigurationError,
+  );
+
+  // 3. Test-only transport MUST require explicit authorization flag
+  assert.throws(
+    () =>
+      resolveEmailTransportPolicy({
+        NODE_ENV: "development",
+        EMAIL_TRANSPORT: "test-capture",
+        BETTER_AUTH_URL: "http://127.0.0.1:3001",
+      }),
+    EmailConfigurationError,
+  );
+
+  // 4. Path traversal in capture file path MUST be rejected
+  assert.throws(
+    () =>
+      resolveEmailTransportPolicy({
+        NODE_ENV: "development",
+        EMAIL_TRANSPORT: "test-capture",
+        CLEARCOD_ALLOW_TEST_EMAIL_TRANSPORT: "true",
+        BETTER_AUTH_URL: "http://127.0.0.1:3001",
+        CLEARCOD_TEST_EMAIL_CAPTURE_FILE: "../escape.jsonl",
+      }),
+    EmailConfigurationError,
+  );
+
+  // 5. Missing transport returns honest 503 and rejects sends without false success
+  const unconfiguredEnv = {
+    NODE_ENV: "development",
+    BETTER_AUTH_URL: "http://127.0.0.1:3001",
+  };
+  const policy = resolveEmailTransportPolicy(unconfiguredEnv);
+  assert.equal(policy.configured, false);
+
+  for (const path of [
+    "/api/auth/sign-up/email",
+    "/api/auth/send-verification-email",
+    "/api/auth/request-password-reset",
+  ]) {
+    const preflight = preflightEmailDelivery(path, unconfiguredEnv);
+    assert.equal(preflight.ok, false);
+    if (!preflight.ok) {
+      assert.equal(preflight.status, 503);
+      assert.equal(preflight.code, "EMAIL_SERVICE_UNAVAILABLE");
+    }
+  }
+
+  const service = createEmailDeliveryService(unconfiguredEnv);
+  await assert.rejects(
+    () =>
+      service.sendVerificationEmail({
+        recipientName: "Test",
+        recipientEmail: "test@synthetic.clearcod.invalid",
+        verificationUrl: "http://127.0.0.1:3001/api/auth/verify-email?token=abc",
+        expiresInSeconds: 1800,
+      }),
+    EmailServiceUnavailableError,
+  );
+
+  // 6. Configurable token lifetimes stay within safe clamped bounds
+  const defaults = resolveTokenExpirations({});
+  assert.equal(defaults.emailVerificationExpiresIn, 1800);
+  assert.equal(defaults.passwordResetExpiresIn, 1800);
+
+  const custom = resolveTokenExpirations({
+    EMAIL_VERIFICATION_EXPIRES_IN: "900",
+    PASSWORD_RESET_EXPIRES_IN: "600",
+  });
+  assert.equal(custom.emailVerificationExpiresIn, 900);
+  assert.equal(custom.passwordResetExpiresIn, 600);
+
+  const outOfRange = resolveTokenExpirations({
+    EMAIL_VERIFICATION_EXPIRES_IN: "5",
+    PASSWORD_RESET_EXPIRES_IN: "999999",
+  });
+  assert.equal(outOfRange.emailVerificationExpiresIn, 1800);
+  assert.equal(outOfRange.passwordResetExpiresIn, 1800);
+});
+
+test("email templates escape HTML entities safely", () => {
+  const verify = buildVerificationEmail({
+    recipientName: `<script>alert("x")</script>`,
+    recipientEmail: "user@synthetic.clearcod.invalid",
+    from: "no-reply@clearcod.local",
+    verificationUrl: "http://127.0.0.1:3001/api/auth/verify-email?token=t1",
+    expiresInSeconds: 1800,
+  });
+  assert.equal(verify.html.includes("<script>"), false);
+  assert.ok(verify.html.includes("&lt;script&gt;"));
+
+  const reset = buildPasswordResetEmail({
+    recipientName: "Tariq",
+    recipientEmail: "user@synthetic.clearcod.invalid",
+    from: "no-reply@clearcod.local",
+    resetUrl: "http://127.0.0.1:3001/api/auth/reset-password/t2?callbackURL=%2Freset-password",
+    expiresInSeconds: 1800,
+  });
+  assert.equal(reset.kind, "password_reset");
+
+  const changed = buildPasswordChangedNotification({
+    recipientName: "Tariq",
+    recipientEmail: "user@synthetic.clearcod.invalid",
+    from: "no-reply@clearcod.local",
+    changedAtUtc: "2026-11-29 04:00:00 UTC",
+  });
+  assert.equal(changed.kind, "password_changed");
+});

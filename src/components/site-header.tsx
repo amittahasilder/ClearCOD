@@ -87,12 +87,18 @@ export function SiteHeader() {
         </nav>
 
         <div className="hidden items-center gap-2.5 md:flex lg:gap-3">
-          <a
-            href="#how-it-works"
+          <Link
+            href="/login"
+            className="whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 hover:text-[#0B1B34] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
+          >
+            Login
+          </Link>
+          <Link
+            href="/register"
             className="hidden whitespace-nowrap items-center justify-center rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-[#0B1B34] transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8] lg:inline-flex"
           >
-            See How It Works
-          </a>
+            Register
+          </Link>
           <Link
             href="/demo"
             className="inline-flex whitespace-nowrap items-center justify-center rounded-lg bg-[#1D4ED8] px-4 py-2 text-sm font-medium text-white shadow-xs transition-colors hover:bg-[#1E40AF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
@@ -161,17 +167,26 @@ export function SiteHeader() {
                 {item.label}
               </a>
             ))}
-            <a
-              href="#how-it-works"
-              onClick={() => setMobileMenuOpen(false)}
-              className="mt-2 inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-[#0B1B34] transition-colors hover:bg-slate-50"
-            >
-              See How It Works
-            </a>
+            <div className="mt-2 grid grid-cols-2 gap-2 border-t border-slate-200 pt-3">
+              <Link
+                href="/login"
+                onClick={() => setMobileMenuOpen(false)}
+                className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-[#0B1B34] transition-colors hover:bg-slate-50"
+              >
+                Login
+              </Link>
+              <Link
+                href="/register"
+                onClick={() => setMobileMenuOpen(false)}
+                className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-[#0B1B34] transition-colors hover:bg-slate-50"
+              >
+                Register
+              </Link>
+            </div>
             <Link
               href="/demo"
               onClick={() => setMobileMenuOpen(false)}
-              className="mt-1.5 inline-flex items-center justify-center rounded-lg bg-[#1D4ED8] px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#1E40AF]"
+              className="mt-2 inline-flex items-center justify-center rounded-lg bg-[#1D4ED8] px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#1E40AF]"
             >
               Explore Demo
             </Link>

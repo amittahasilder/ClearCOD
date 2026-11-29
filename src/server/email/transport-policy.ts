@@ -1,0 +1,288 @@
+import path from "node:path";
+
+export type EmailMessageKind =
+  | "email_verification"
+  | "password_reset"
+  | "password_changed";
+
+export type EmailTransportMode = "none" | "test-capture" | "resend" | "ses" | "smtp";
+
+export interface EmailMessage {
+  readonly kind: EmailMessageKind;
+  readonly to: string;
+  readonly from: string;
+  readonly subject: string;
+  readonly text: string;
+  readonly html: string;
+  readonly metadata?: {
+    readonly actionUrl?: string;
+    readonly expiresInSeconds?: number;
+  };
+}
+
+export interface EmailSendResult {
+  readonly delivered: boolean;
+  readonly messageId: string;
+  readonly transport: string;
+}
+
+export interface EmailTransport {
+  readonly name: string;
+  send(message: EmailMessage): Promise<EmailSendResult>;
+}
+
+export interface CapturedEmailRecord {
+  readonly id: string;
+  readonly capturedAt: string;
+  readonly transport: "test-capture";
+  readonly kind: EmailMessageKind;
+  readonly from: string;
+  readonly to: string;
+  readonly subject: string;
+  readonly text: string;
+  readonly html: string;
+  readonly actionUrl?: string;
+  readonly expiresInSeconds?: number;
+}
+
+export class EmailServiceUnavailableError extends Error {
+  readonly statusCode = 503;
+  readonly code = "EMAIL_SERVICE_UNAVAILABLE";
+
+  constructor(
+    message = "Email delivery service is not configured. Unable to send email at this time.",
+  ) {
+    super(message);
+    this.name = "EmailServiceUnavailableError";
+  }
+}
+
+export class EmailConfigurationError extends Error {
+  readonly statusCode = 503;
+  readonly code = "EMAIL_CONFIGURATION_ERROR";
+
+  constructor(message: string) {
+    super(message);
+    this.name = "EmailConfigurationError";
+  }
+}
+
+export interface ResolvedEmailTransportPolicy {
+  readonly configured: boolean;
+  readonly mode: EmailTransportMode;
+  readonly from: string;
+  readonly captureFilePath?: string;
+  readonly unavailableReason?: string;
+}
+
+export const DEFAULT_EMAIL_FROM = "ClearCOD Security <no-reply@clearcod.local>";
+export const DEFAULT_EMAIL_VERIFICATION_EXPIRES_IN = 1800; // 30 minutes
+export const DEFAULT_PASSWORD_RESET_EXPIRES_IN = 1800; // 30 minutes
+export const DEFAULT_CAPTURE_DIR_NAME = ".tmp-email-capture";
+export const DEFAULT_CAPTURE_FILE_NAME = "outbox.jsonl";
+
+const EMAIL_REQUIRING_AUTH_SUFFIXES = [
+  "/sign-up/email",
+  "/send-verification-email",
+  "/request-password-reset",
+] as const;
+
+export function isLoopbackUrl(rawUrl: string | undefined): boolean {
+  const trimmed = (rawUrl ?? "").trim();
+  if (!trimmed) {
+    return false;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return (
+      parsed.hostname === "127.0.0.1" ||
+      parsed.hostname === "localhost" ||
+      parsed.hostname === "[::1]"
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function resolveSafeCaptureFilePath(
+  cwd: string,
+  customRelativePath?: string,
+): string {
+  const baseDir = path.resolve(cwd, DEFAULT_CAPTURE_DIR_NAME);
+  const candidate = customRelativePath?.trim()
+    ? path.resolve(baseDir, customRelativePath.trim())
+    : path.resolve(baseDir, DEFAULT_CAPTURE_FILE_NAME);
+
+  const relative = path.relative(baseDir, candidate);
+  if (
+    relative.startsWith("..") ||
+    path.isAbsolute(relative) ||
+    relative.length === 0
+  ) {
+    throw new EmailConfigurationError(
+      "CLEARCOD_TEST_EMAIL_CAPTURE_FILE must stay inside the isolated .tmp-email-capture directory.",
+    );
+  }
+
+  return candidate;
+}
+
+export type EmailEnvSource = Readonly<Record<string, string | undefined>>;
+
+export function resolveEmailTransportPolicy(
+  env: EmailEnvSource = process.env,
+  cwd: string = process.cwd(),
+): ResolvedEmailTransportPolicy {
+  const rawMode = (env.EMAIL_TRANSPORT ?? "none").trim().toLowerCase();
+  const from = (env.EMAIL_FROM ?? "").trim() || DEFAULT_EMAIL_FROM;
+
+  if (!rawMode || rawMode === "none") {
+    return {
+      configured: false,
+      mode: "none",
+      from,
+      unavailableReason:
+        "Email delivery service is not configured. Set a supported EMAIL_TRANSPORT before sending authentication emails.",
+    };
+  }
+
+  if (rawMode === "test-capture") {
+    const isProduction = (env.NODE_ENV ?? "").trim().toLowerCase() === "production";
+    const explicitlyAuthorized =
+      (env.CLEARCOD_ALLOW_TEST_EMAIL_TRANSPORT ?? "").trim().toLowerCase() ===
+      "true";
+    const loopbackAuthorized = isLoopbackUrl(env.BETTER_AUTH_URL);
+
+    if (isProduction) {
+      throw new EmailConfigurationError(
+        "Test email capture transport is strictly forbidden when NODE_ENV=production.",
+      );
+    }
+
+    if (!explicitlyAuthorized) {
+      throw new EmailConfigurationError(
+        "Test email capture transport requires explicit local authorization (CLEARCOD_ALLOW_TEST_EMAIL_TRANSPORT=true).",
+      );
+    }
+
+    if (!loopbackAuthorized) {
+      throw new EmailConfigurationError(
+        "Test email capture transport is permitted only when BETTER_AUTH_URL targets a local loopback address.",
+      );
+    }
+
+    return {
+      configured: true,
+      mode: "test-capture",
+      from,
+      captureFilePath: resolveSafeCaptureFilePath(
+        cwd,
+        env.CLEARCOD_TEST_EMAIL_CAPTURE_FILE,
+      ),
+    };
+  }
+
+  if (rawMode === "resend" || rawMode === "ses" || rawMode === "smtp") {
+    return {
+      configured: false,
+      mode: rawMode,
+      from,
+      unavailableReason: `Email transport "${rawMode}" is not provisioned in this milestone. Configure provider credentials and adapter before enabling in production.`,
+    };
+  }
+
+  throw new EmailConfigurationError(
+    `Unsupported EMAIL_TRANSPORT="${rawMode}". Supported values: none, test-capture (local dev/test only), resend, ses, smtp.`,
+  );
+}
+
+export function parseTokenExpiresInSeconds(
+  raw: string | undefined,
+  defaultSeconds: number,
+  minSeconds: number,
+  maxSeconds: number,
+): number {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) {
+    return defaultSeconds;
+  }
+  const parsed = Number.parseInt(trimmed, 10);
+  if (!Number.isFinite(parsed) || parsed < minSeconds || parsed > maxSeconds) {
+    return defaultSeconds;
+  }
+  return parsed;
+}
+
+export function resolveTokenExpirations(env: EmailEnvSource = process.env): {
+  readonly emailVerificationExpiresIn: number;
+  readonly passwordResetExpiresIn: number;
+} {
+  return {
+    emailVerificationExpiresIn: parseTokenExpiresInSeconds(
+      env.EMAIL_VERIFICATION_EXPIRES_IN,
+      DEFAULT_EMAIL_VERIFICATION_EXPIRES_IN,
+      60,
+      86_400,
+    ),
+    passwordResetExpiresIn: parseTokenExpiresInSeconds(
+      env.PASSWORD_RESET_EXPIRES_IN,
+      DEFAULT_PASSWORD_RESET_EXPIRES_IN,
+      60,
+      3_600,
+    ),
+  };
+}
+
+export function requiresEmailDelivery(pathname: string): boolean {
+  return EMAIL_REQUIRING_AUTH_SUFFIXES.some((suffix) =>
+    pathname.endsWith(suffix),
+  );
+}
+
+export function preflightEmailDelivery(
+  pathname: string,
+  env: EmailEnvSource = process.env,
+  cwd: string = process.cwd(),
+):
+  | { readonly ok: true }
+  | {
+      readonly ok: false;
+      readonly status: 503;
+      readonly code: "EMAIL_SERVICE_UNAVAILABLE" | "EMAIL_CONFIGURATION_ERROR";
+      readonly message: string;
+    } {
+  if (!requiresEmailDelivery(pathname)) {
+    return { ok: true };
+  }
+
+  try {
+    const policy = resolveEmailTransportPolicy(env, cwd);
+    if (!policy.configured) {
+      return {
+        ok: false,
+        status: 503,
+        code: "EMAIL_SERVICE_UNAVAILABLE",
+        message:
+          "Email delivery service is currently unavailable. No email was sent.",
+      };
+    }
+    return { ok: true };
+  } catch (err) {
+    if (err instanceof EmailConfigurationError) {
+      return {
+        ok: false,
+        status: 503,
+        code: "EMAIL_CONFIGURATION_ERROR",
+        message:
+          "Email delivery configuration is invalid for this environment. No email was sent.",
+      };
+    }
+    return {
+      ok: false,
+      status: 503,
+      code: "EMAIL_SERVICE_UNAVAILABLE",
+      message:
+        "Email delivery service is currently unavailable. No email was sent.",
+    };
+  }
+}
