@@ -71,6 +71,27 @@
       "when": 1795943490189,
       "tag": "0009_financial_integrity_and_write_gateway",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1795945531441,
+      "tag": "0010_allocation_idempotency",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1795945542177,
+      "tag": "0011_gateway_idempotency_and_permission_sync",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1795946557861,
+      "tag": "0012_gateway_membership_read_lock_fix",
+      "breakpoints": true
     }
   ]
 }

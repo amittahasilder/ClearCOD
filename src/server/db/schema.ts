@@ -645,6 +645,9 @@ export const receiptAllocations = pgTable(
     allocatedPoisha: bigint("allocated_poisha", { mode: "bigint" }).notNull(),
     allocatedByUserId: uuid("allocated_by_user_id").notNull(),
     status: text("status").notNull().default("ACTIVE"),
+    idempotencyKey: text("idempotency_key"),
+    idempotencyPayloadHash: text("idempotency_payload_hash"),
+    idempotencyResponse: jsonb("idempotency_response"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -673,6 +676,10 @@ export const receiptAllocations = pgTable(
     uniqueIndex("receipt_allocations_active_pair_uidx")
       .on(table.organizationId, table.receiptId, table.settlementBatchId)
       .where(sql`${table.status} = 'ACTIVE'`),
+    // Durable per-organization idempotency key uniqueness
+    uniqueIndex("receipt_allocations_org_idemp_uidx")
+      .on(table.organizationId, table.idempotencyKey)
+      .where(sql`${table.idempotencyKey} IS NOT NULL`),
     index("receipt_allocations_org_batch_active_idx")
       .on(table.organizationId, table.settlementBatchId)
       .where(sql`${table.status} = 'ACTIVE'`),
@@ -690,6 +697,14 @@ export const receiptAllocations = pgTable(
     check(
       "receipt_allocations_reversed_at_chk",
       sql`(${table.status} = 'REVERSED' AND ${table.reversedAt} IS NOT NULL) OR (${table.status} = 'ACTIVE' AND ${table.reversedAt} IS NULL)`,
+    ),
+    check(
+      "receipt_allocations_idemp_key_len_chk",
+      sql`${table.idempotencyKey} IS NULL OR length(trim(${table.idempotencyKey})) BETWEEN 8 AND 128`,
+    ),
+    check(
+      "receipt_allocations_idemp_pair_chk",
+      sql`(${table.idempotencyKey} IS NULL AND ${table.idempotencyPayloadHash} IS NULL) OR (${table.idempotencyKey} IS NOT NULL AND length(${table.idempotencyPayloadHash}) = 64)`,
     ),
   ],
 );

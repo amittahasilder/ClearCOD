@@ -1,0 +1,6 @@
+ALTER TABLE "receipt_allocations" ADD COLUMN "idempotency_key" text;--> statement-breakpoint
+ALTER TABLE "receipt_allocations" ADD COLUMN "idempotency_payload_hash" text;--> statement-breakpoint
+ALTER TABLE "receipt_allocations" ADD COLUMN "idempotency_response" jsonb;--> statement-breakpoint
+CREATE UNIQUE INDEX "receipt_allocations_org_idemp_uidx" ON "receipt_allocations" USING btree ("organization_id","idempotency_key") WHERE "receipt_allocations"."idempotency_key" IS NOT NULL;--> statement-breakpoint
+ALTER TABLE "receipt_allocations" ADD CONSTRAINT "receipt_allocations_idemp_key_len_chk" CHECK ("receipt_allocations"."idempotency_key" IS NULL OR length(trim("receipt_allocations"."idempotency_key")) BETWEEN 8 AND 128);--> statement-breakpoint
+ALTER TABLE "receipt_allocations" ADD CONSTRAINT "receipt_allocations_idemp_pair_chk" CHECK (("receipt_allocations"."idempotency_key" IS NULL AND "receipt_allocations"."idempotency_payload_hash" IS NULL) OR ("receipt_allocations"."idempotency_key" IS NOT NULL AND length("receipt_allocations"."idempotency_payload_hash") = 64));

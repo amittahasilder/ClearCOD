@@ -2,12 +2,17 @@ import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 
+import { DashboardOverviewPanel } from "@/components/dashboard/dashboard-overview-panel";
 import { DashboardShell } from "@/components/dashboard/dashboard-shell";
 import {
   WorkspaceSelectorScreen,
   type WorkspaceOption,
 } from "@/components/dashboard/workspace-selector-screen";
 import type { OrganizationRole } from "@/lib/organizations/validation";
+import {
+  queryDashboardSummaryInTenantTx,
+  type DashboardSummaryData,
+} from "@/server/services/business-reads";
 import {
   OrganizationServiceError,
   withAuthorizedTenantTransaction,
@@ -30,6 +35,7 @@ interface ResolvedDashboardData {
   readonly userEmail: string;
   readonly role: OrganizationRole;
   readonly activeWorkspaces: readonly WorkspaceOption[];
+  readonly summary: DashboardSummaryData;
 }
 
 export default async function DashboardPage() {
@@ -71,12 +77,26 @@ export default async function DashboardPage() {
           );
         }
 
-        return {
-          organizationId: scopedOrg.id,
-          organizationName: scopedOrg.name,
-          organizationSlug: scopedOrg.slug,
+        const normalizedOrg = {
+          id: scopedOrg.id,
+          name: scopedOrg.name,
+          slug: scopedOrg.slug,
           currencyCode: scopedOrg.currency_code.trim(),
           timezone: scopedOrg.timezone,
+        };
+
+        const summary = await queryDashboardSummaryInTenantTx(
+          client,
+          normalizedOrg,
+          membership.role,
+        );
+
+        return {
+          organizationId: normalizedOrg.id,
+          organizationName: normalizedOrg.name,
+          organizationSlug: normalizedOrg.slug,
+          currencyCode: normalizedOrg.currencyCode,
+          timezone: normalizedOrg.timezone,
           userFullName: identity.fullName,
           userEmail: identity.email,
           role: membership.role,
@@ -88,6 +108,7 @@ export default async function DashboardPage() {
             currencyCode: w.organization.currencyCode,
             timezone: w.organization.timezone,
           })),
+          summary,
         };
       },
     );
@@ -144,5 +165,20 @@ export default async function DashboardPage() {
     redirect("/account");
   }
 
-  return <DashboardShell {...workspace} activeNav="overview" />;
+  return (
+    <DashboardShell
+      organizationId={workspace.organizationId}
+      organizationName={workspace.organizationName}
+      organizationSlug={workspace.organizationSlug}
+      currencyCode={workspace.currencyCode}
+      timezone={workspace.timezone}
+      userFullName={workspace.userFullName}
+      userEmail={workspace.userEmail}
+      role={workspace.role}
+      activeWorkspaces={workspace.activeWorkspaces}
+      activeNav="overview"
+    >
+      <DashboardOverviewPanel initialSummary={workspace.summary} />
+    </DashboardShell>
+  );
 }

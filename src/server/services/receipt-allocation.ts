@@ -17,6 +17,8 @@ export type SupportedIsolationLevel =
 export type ReceiptAllocationErrorCode =
   | "INVALID_PARAMETERS"
   | "INVALID_ALLOCATION_AMOUNT"
+  | "INVALID_IDEMPOTENCY_KEY"
+  | "IDEMPOTENCY_KEY_CONFLICT"
   | "UNAUTHORIZED"
   | "FORBIDDEN"
   | "MEMBERSHIP_SUSPENDED"
@@ -82,6 +84,11 @@ export interface SecureGatewayAllocateReceiptInput {
   readonly settlementBatchId: string;
   readonly allocatedPoisha: bigint;
   readonly requestId?: string;
+  /**
+   * Optional durable per-organization idempotency key (8-128 safe ASCII chars).
+   * Required for all HTTP API calls to POST /api/receipt-allocations.
+   */
+  readonly idempotencyKey?: string;
 }
 
 export interface AllocateReceiptOptions {
@@ -109,6 +116,7 @@ export interface AllocateReceiptResult {
   readonly batchTotalAllocatedPoisha: bigint;
   readonly batchAwaitingConfirmationPoisha: bigint;
   readonly batchStatus: "PARTIALLY_CONFIRMED" | "CONFIRMED";
+  readonly idempotentReplay?: boolean;
 }
 
 export interface FinancialRetryOptions {
@@ -142,7 +150,7 @@ function buildBeginSql(isolationLevel: SupportedIsolationLevel): string {
 export function isReceiptAllocationRole(
   role: OrganizationRole | null | undefined,
 ): boolean {
-  return roleHasPermission(role, "receipts:write");
+  return roleHasPermission(role, "receipts:allocate");
 }
 
 /**
@@ -187,6 +195,18 @@ export function mapDatabaseAllocationError(
     );
   }
 
+  if (rawMessage.includes("IDEMPOTENCY_KEY_CONFLICT")) {
+    return new ReceiptAllocationError(
+      "IDEMPOTENCY_KEY_CONFLICT",
+      "This idempotency key was already used with a different allocation payload.",
+    );
+  }
+  if (rawMessage.includes("INVALID_IDEMPOTENCY_KEY")) {
+    return new ReceiptAllocationError(
+      "INVALID_IDEMPOTENCY_KEY",
+      "Idempotency key must be 8-128 safe characters.",
+    );
+  }
   if (
     pgCode === "23505" ||
     rawMessage.includes("DUPLICATE_ACTIVE_ALLOCATION")
@@ -417,6 +437,7 @@ export async function allocateReceiptViaSecureGateway(
       batch_total_allocated_poisha: string;
       batch_awaiting_confirmation_poisha: string;
       batch_status: "PARTIALLY_CONFIRMED" | "CONFIRMED";
+      idempotent_replay: boolean;
     }>(
       `SELECT allocation_id,
               audit_log_id,
@@ -425,8 +446,9 @@ export async function allocateReceiptViaSecureGateway(
               receipt_remaining_poisha::text AS receipt_remaining_poisha,
               batch_total_allocated_poisha::text AS batch_total_allocated_poisha,
               batch_awaiting_confirmation_poisha::text AS batch_awaiting_confirmation_poisha,
-              batch_status
-         FROM public.app_allocate_receipt_to_batch($1, $2, $3, $4, $5, $6)`,
+              batch_status,
+              idempotent_replay
+         FROM public.app_allocate_receipt_to_batch($1, $2, $3, $4, $5, $6, $7)`,
       [
         authUserId,
         input.organizationId,
@@ -434,6 +456,7 @@ export async function allocateReceiptViaSecureGateway(
         input.settlementBatchId,
         allocatedPoisha.toString(),
         input.requestId?.trim() || null,
+        input.idempotencyKey?.trim() || null,
       ],
     );
 
@@ -475,6 +498,7 @@ export async function allocateReceiptViaSecureGateway(
         "batch_awaiting_confirmation_poisha",
       ),
       batchStatus: row.batch_status,
+      idempotentReplay: Boolean(row.idempotent_replay),
     };
   } catch (error: unknown) {
     await client.query("ROLLBACK").catch(() => {});

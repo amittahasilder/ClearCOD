@@ -9,10 +9,25 @@ import {
   bigIntPoishaToSafeNumber,
   calculateItemExpectedNetBigIntPoisha,
   formatBigIntPoishaToDecimal,
+  formatExactBigIntPoishaToDecimal,
   parseDbBigIntPoisha,
   parseDecimalBdtToBigIntPoisha,
+  parseExactBigIntPoishaString,
   safeNumberPoishaToBigInt,
 } from "../src/server/db/poisha.ts";
+import {
+  ApiValidationError,
+  escapeSqlLikePattern,
+  parseAllowlistedSort,
+  parseOptionalDateRange,
+  parsePagination,
+  validateReceiptAllocationRequest,
+} from "../src/server/api/validation.ts";
+import {
+  ENFORCED_PERMISSIONS,
+  FUTURE_RESERVED_PERMISSIONS,
+  roleHasPermission,
+} from "../src/lib/rbac/permissions.ts";
 import * as schema from "../src/server/db/schema.ts";
 import {
   isReceiptAllocationRole,
@@ -253,5 +268,141 @@ test("receipt allocation RBAC, sanitized error mapping, and bounded concurrency 
       err instanceof ReceiptAllocationError && err.code === "RECEIPT_OVER_ALLOCATION",
   );
   assert.equal(businessAttempts, 1);
+});
+
+test("migrations 0010 and 0011 enforce durable idempotency, permission synchronization, and zero dynamic SQL", () => {
+  const mig0010 = readFileSync(
+    "drizzle/migrations/0010_allocation_idempotency.sql",
+    "utf8",
+  );
+  const mig0011 = readFileSync(
+    "drizzle/migrations/0011_gateway_idempotency_and_permission_sync.sql",
+    "utf8",
+  );
+
+  assert.match(mig0010, /ADD COLUMN "idempotency_key" text/);
+  assert.match(mig0010, /ADD COLUMN "idempotency_payload_hash" text/);
+  assert.match(mig0010, /ADD COLUMN "idempotency_response" jsonb/);
+  assert.match(mig0010, /receipt_allocations_org_idemp_uidx/);
+
+  assert.match(mig0011, /pg_catalog\.sha256/);
+  assert.match(mig0011, /pg_advisory_xact_lock_shared/);
+  assert.match(mig0011, /clearcod:org-team:/);
+  assert.match(mig0011, /FOR KEY SHARE/);
+  assert.match(mig0011, /IDEMPOTENCY_KEY_CONFLICT/);
+  assert.match(mig0011, /SET search_path = pg_catalog, pg_temp/);
+  const mig0011NoComments = mig0011.replace(/--.*$/gm, "");
+  assert.equal(/\bEXECUTE\s+(?!FUNCTION\b|PROCEDURE\b)/i.test(mig0011NoComments), false);
+  assert.match(
+    mig0011,
+    /REVOKE ALL ON FUNCTION public\.app_allocate_receipt_to_batch\(text, uuid, uuid, uuid, bigint, text, text\) FROM PUBLIC/,
+  );
+  assert.equal(/postgres(?:ql)?:\/\//i.test(mig0010 + mig0011), false);
+});
+
+test("Step 07B API validators, large-bigint decimal serialization, and business RBAC enforce strict boundaries offline", () => {
+  // Large monetary sum beyond Number.MAX_SAFE_INTEGER serializes without precision loss
+  const hugePoisha = parseExactBigIntPoishaString("1801439850948199805");
+  assert.equal(
+    formatExactBigIntPoishaToDecimal(hugePoisha),
+    "18014398509481998.05",
+  );
+  assert.equal(
+    formatExactBigIntPoishaToDecimal(BigInt("-900719925474099905")),
+    "-9007199254740999.05",
+  );
+
+  // Pagination & date range bounds
+  assert.deepEqual(parsePagination(new URLSearchParams("page=2&limit=25")), {
+    page: 2,
+    limit: 25,
+    offset: 25,
+  });
+  assert.throws(
+    () => parsePagination(new URLSearchParams("page=0")),
+    ApiValidationError,
+  );
+  assert.throws(
+    () => parsePagination(new URLSearchParams("limit=101")),
+    ApiValidationError,
+  );
+  assert.throws(
+    () => parseOptionalDateRange(new URLSearchParams("dateFrom=2026-02-30")),
+    ApiValidationError,
+  );
+  assert.throws(
+    () =>
+      parseOptionalDateRange(
+        new URLSearchParams("dateFrom=2026-11-20&dateTo=2026-11-10"),
+      ),
+    ApiValidationError,
+  );
+  assert.throws(
+    () =>
+      parseAllowlistedSort(
+        new URLSearchParams("sortBy=password_hash"),
+        ["createdAt", "orderDate"] as const,
+        "createdAt",
+      ),
+    ApiValidationError,
+  );
+  assert.equal(escapeSqlLikePattern("100%_test\\a"), "100\\%\\_test\\\\a");
+
+  // Receipt allocation payload validation
+  const valid = validateReceiptAllocationRequest({
+    receiptId: "11111111-1111-4111-8111-111111111111",
+    settlementBatchId: "22222222-2222-4222-8222-222222222222",
+    allocatedPoisha: "900719925474099900",
+    idempotencyKey: "idem-key-123456",
+  });
+  assert.equal(valid.allocatedPoisha, BigInt("900719925474099900"));
+
+  // Rejects numeric floats, zero, negative, and short idempotency keys
+  assert.throws(
+    () =>
+      validateReceiptAllocationRequest({
+        receiptId: "11111111-1111-4111-8111-111111111111",
+        settlementBatchId: "22222222-2222-4222-8222-222222222222",
+        allocatedPoisha: 1000,
+        idempotencyKey: "idem-key-123456",
+      }),
+    ApiValidationError,
+  );
+  assert.throws(
+    () =>
+      validateReceiptAllocationRequest({
+        receiptId: "11111111-1111-4111-8111-111111111111",
+        settlementBatchId: "22222222-2222-4222-8222-222222222222",
+        allocatedPoisha: "0",
+        idempotencyKey: "idem-key-123456",
+      }),
+    ApiValidationError,
+  );
+  assert.throws(
+    () =>
+      validateReceiptAllocationRequest({
+        receiptId: "11111111-1111-4111-8111-111111111111",
+        settlementBatchId: "22222222-2222-4222-8222-222222222222",
+        allocatedPoisha: "1000",
+        idempotencyKey: "short",
+      }),
+    ApiValidationError,
+  );
+
+  // Active Step 07B RBAC policy
+  assert.ok(ENFORCED_PERMISSIONS.includes("receipts:allocate"));
+  assert.ok(FUTURE_RESERVED_PERMISSIONS.includes("orders:write"));
+  assert.ok(FUTURE_RESERVED_PERMISSIONS.includes("receipts:write"));
+  assert.equal(roleHasPermission("OWNER", "receipts:allocate"), true);
+  assert.equal(roleHasPermission("ADMIN", "receipts:allocate"), true);
+  assert.equal(roleHasPermission("FINANCE", "receipts:allocate"), true);
+  assert.equal(roleHasPermission("OPERATIONS", "receipts:allocate"), false);
+  assert.equal(roleHasPermission("OPERATIONS", "settlements:read"), false);
+  assert.equal(roleHasPermission("OPERATIONS", "receipts:read"), false);
+  assert.equal(roleHasPermission("OPERATIONS", "reports:financial:read"), false);
+  assert.equal(roleHasPermission("OPERATIONS", "orders:read"), true);
+  assert.equal(roleHasPermission("OPERATIONS", "shipments:read"), true);
+  assert.equal(roleHasPermission("VIEWER", "reports:financial:read"), true);
+  assert.equal(roleHasPermission("VIEWER", "receipts:allocate"), false);
 });
 

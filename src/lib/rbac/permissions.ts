@@ -13,29 +13,31 @@ export type NonOwnerOrganizationRole =
   (typeof NON_OWNER_ASSIGNABLE_ROLES)[number];
 
 /**
- * Currently enforced Step 06D workspace & team permissions.
+ * Currently enforced workspace, team, business read, and receipt allocation
+ * permissions (active as of Step 07B).
  */
 export type EnforcedPermission =
   | "workspace:read"
   | "team:read"
   | "team:invite"
   | "team:manage_invitations"
-  | "team:manage_members";
+  | "team:manage_members"
+  | "orders:read"
+  | "shipments:read"
+  | "settlements:read"
+  | "receipts:read"
+  | "reports:financial:read"
+  | "receipts:allocate";
 
 /**
- * Reserved operational and financial permissions documented for upcoming
- * milestones. No financial database write privileges exist in Step 06D.
+ * Reserved operational and financial write permissions kept inactive until
+ * their dedicated creation/import milestones (Step 07C+).
  */
 export type FutureReservedPermission =
-  | "orders:read"
   | "orders:write"
-  | "shipments:read"
   | "shipments:write"
-  | "settlements:read"
   | "settlements:write"
-  | "receipts:read"
-  | "receipts:write"
-  | "reports:financial:read";
+  | "receipts:write";
 
 export type Permission = EnforcedPermission | FutureReservedPermission;
 
@@ -45,22 +47,29 @@ export const ENFORCED_PERMISSIONS: readonly EnforcedPermission[] = [
   "team:invite",
   "team:manage_invitations",
   "team:manage_members",
+  "orders:read",
+  "shipments:read",
+  "settlements:read",
+  "receipts:read",
+  "reports:financial:read",
+  "receipts:allocate",
 ] as const;
 
 export const FUTURE_RESERVED_PERMISSIONS: readonly FutureReservedPermission[] = [
-  "orders:read",
   "orders:write",
-  "shipments:read",
   "shipments:write",
-  "settlements:read",
   "settlements:write",
-  "receipts:read",
   "receipts:write",
-  "reports:financial:read",
 ] as const;
 
 /**
  * Explicit deny-by-default allowlist matrix per organization role.
+ *
+ * Step 07B Policy:
+ * - OWNER / ADMIN / FINANCE: authorized business reads + receipt allocation
+ * - OPERATIONS: orders & shipments read only; NO settlements, receipts,
+ *   financial reports, or receipt allocations
+ * - VIEWER: authorized read-only access including financial reports; NO mutations
  */
 export const ROLE_PERMISSION_ALLOWLIST: Readonly<
   Record<OrganizationRole, readonly Permission[]>
@@ -79,6 +88,7 @@ export const ROLE_PERMISSION_ALLOWLIST: Readonly<
     "settlements:write",
     "receipts:read",
     "receipts:write",
+    "receipts:allocate",
     "reports:financial:read",
   ],
   ADMIN: [
@@ -92,6 +102,7 @@ export const ROLE_PERMISSION_ALLOWLIST: Readonly<
     "settlements:write",
     "receipts:read",
     "receipts:write",
+    "receipts:allocate",
     "reports:financial:read",
   ],
   FINANCE: [
@@ -102,6 +113,7 @@ export const ROLE_PERMISSION_ALLOWLIST: Readonly<
     "settlements:write",
     "receipts:read",
     "receipts:write",
+    "receipts:allocate",
     "reports:financial:read",
   ],
   OPERATIONS: [
@@ -148,13 +160,13 @@ export function isAssignableNonOwnerRole(
 
 export const ROLE_DESCRIPTIONS: Record<OrganizationRole, string> = {
   OWNER:
-    "Full workspace control including team invitations, member roles, and member suspension.",
+    "Full workspace control including team management, financial reads, and receipt allocations.",
   ADMIN:
-    "Can view team members and invitations; operational and financial permissions reserved for upcoming modules.",
+    "Can view team members, read operational and financial records, and allocate receipts.",
   FINANCE:
-    "Reserved for settlement imports, bank receipts, reconciliation, and financial reports.",
+    "Can read business and financial reconciliation data and allocate recorded receipts to settlements.",
   OPERATIONS:
-    "Reserved for order and courier shipment operations (no financial mutations or financial reports).",
+    "Can read orders and courier shipments; no access to settlements, receipts, allocations, or financial summaries.",
   VIEWER:
-    "Read-only access to permitted business information and future financial reports.",
+    "Read-only access to permitted business records and financial summaries; cannot perform mutations.",
 };

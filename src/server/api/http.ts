@@ -1,0 +1,182 @@
+import { randomUUID } from "node:crypto";
+import { NextResponse } from "next/server";
+
+import { OrganizationServiceError } from "@/server/services/organization-context";
+import { ReceiptAllocationError } from "@/server/services/receipt-allocation";
+import { ApiRateLimitError } from "@/server/api/rate-limit";
+import { ApiValidationError } from "@/server/api/validation";
+
+const SAFE_REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{8,64}$/;
+
+export function resolveRequestId(headers?: Headers): string {
+  const incoming = headers?.get("x-request-id")?.trim() ?? "";
+  if (incoming && SAFE_REQUEST_ID_PATTERN.test(incoming)) {
+    return incoming;
+  }
+  return randomUUID();
+}
+
+function buildStandardHeaders(
+  requestId: string,
+  extra?: Record<string, string>,
+): Record<string, string> {
+  return {
+    "Cache-Control": "private, no-store",
+    Vary: "Cookie",
+    "X-Request-Id": requestId,
+    ...extra,
+  };
+}
+
+export function apiSuccess<T>(
+  data: T,
+  options: {
+    readonly status?: number;
+    readonly requestId: string;
+    readonly meta?: Record<string, unknown>;
+    readonly headers?: Record<string, string>;
+  },
+): NextResponse {
+  const payload = options.meta
+    ? { ok: true, requestId: options.requestId, data, meta: options.meta }
+    : { ok: true, requestId: options.requestId, data };
+
+  return NextResponse.json(payload, {
+    status: options.status ?? 200,
+    headers: buildStandardHeaders(options.requestId, options.headers),
+  });
+}
+
+export function apiError(options: {
+  readonly code: string;
+  readonly message: string;
+  readonly status: number;
+  readonly requestId: string;
+  readonly details?: Record<string, unknown>;
+  readonly headers?: Record<string, string>;
+}): NextResponse {
+  const errorBody = options.details
+    ? {
+        code: options.code,
+        message: options.message,
+        details: options.details,
+      }
+    : {
+        code: options.code,
+        message: options.message,
+      };
+
+  return NextResponse.json(
+    {
+      ok: false,
+      requestId: options.requestId,
+      error: errorBody,
+    },
+    {
+      status: options.status,
+      headers: buildStandardHeaders(options.requestId, options.headers),
+    },
+  );
+}
+
+export function apiMethodNotAllowed(
+  allowedMethods: readonly string[],
+  requestId: string,
+): NextResponse {
+  return apiError({
+    code: "METHOD_NOT_ALLOWED",
+    message: `Method not allowed. Use ${allowedMethods.join(" or ")}.`,
+    status: 405,
+    requestId,
+    headers: { Allow: allowedMethods.join(", ") },
+  });
+}
+
+function mapReceiptAllocationStatus(error: ReceiptAllocationError): number {
+  switch (error.code) {
+    case "INVALID_PARAMETERS":
+    case "INVALID_ALLOCATION_AMOUNT":
+    case "INVALID_IDEMPOTENCY_KEY":
+      return 400;
+    case "UNAUTHORIZED":
+      return 401;
+    case "FORBIDDEN":
+    case "MEMBERSHIP_SUSPENDED":
+    case "TENANT_CONTEXT_INVALID":
+      return 403;
+    case "RECEIPT_NOT_FOUND":
+    case "BATCH_NOT_FOUND":
+      return 404;
+    case "RECEIPT_NOT_RECORDED":
+    case "BATCH_NON_POSITIVE_SETTLEMENT":
+    case "COURIER_MISMATCH":
+    case "DUPLICATE_ACTIVE_ALLOCATION":
+    case "IDEMPOTENCY_KEY_CONFLICT":
+    case "RECEIPT_OVER_ALLOCATION":
+    case "BATCH_OVER_ALLOCATION":
+    case "SERIALIZATION_FAILURE":
+    case "DEADLOCK_DETECTED":
+      return 409;
+    case "LOCK_TIMEOUT":
+      return 503;
+    default:
+      return 422;
+  }
+}
+
+export function mapApiException(
+  error: unknown,
+  requestId: string,
+): NextResponse {
+  if (error instanceof ApiValidationError) {
+    return apiError({
+      code: error.code,
+      message: error.message,
+      status: error.statusCode,
+      requestId,
+      details: error.details,
+    });
+  }
+
+  if (error instanceof ApiRateLimitError) {
+    return apiError({
+      code: "RATE_LIMIT_EXCEEDED",
+      message: error.message,
+      status: 429,
+      requestId,
+      headers: { "Retry-After": String(error.retryAfterSeconds) },
+    });
+  }
+
+  if (error instanceof OrganizationServiceError) {
+    return apiError({
+      code: error.code,
+      message: error.message,
+      status: error.statusCode,
+      requestId,
+      details: error.availableWorkspaces
+        ? {
+            availableWorkspaceIds: error.availableWorkspaces.map(
+              (w) => w.organization.id,
+            ),
+          }
+        : undefined,
+    });
+  }
+
+  if (error instanceof ReceiptAllocationError) {
+    return apiError({
+      code: error.code,
+      message: error.message,
+      status: mapReceiptAllocationStatus(error),
+      requestId,
+    });
+  }
+
+  return apiError({
+    code: "INTERNAL_SERVER_ERROR",
+    message: "An unexpected error occurred while processing your request.",
+    status: 500,
+    requestId,
+  });
+}

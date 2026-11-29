@@ -17,27 +17,43 @@ export interface AuthenticatedReceiptAllocationRequest {
   readonly receiptId: string;
   readonly settlementBatchId: string;
   readonly allocatedPoisha: bigint;
+  readonly idempotencyKey: string;
   readonly requestId?: string;
 }
 
 /**
- * Server-only authenticated receipt allocation service prepared for Step 07B.
+ * Server-only authenticated receipt allocation service invoked by
+ * `POST /api/receipt-allocations` (Step 07B).
  *
- * Security Status in Step 07A:
- * - NOT exposed via any public HTTP route or Server Action in Step 07A.
- * - `clearcod_app` does NOT have EXECUTE permission on
- *   `public.app_allocate_receipt_to_batch(...)` and has zero direct financial DML
- *   privileges in Step 07A, so invoking this against the Step 07A runtime pool
- *   fails closed at PostgreSQL until Step 07B explicitly activates the financial API.
+ * Security & Reliability Guarantees:
+ * - Verifies live session, verified email, mapped domain identity, active
+ *   organization, workspace selection, and `receipts:allocate` permission
+ *   (`OWNER`, `ADMIN`, `FINANCE` only).
+ * - Invokes `public.app_allocate_receipt_to_batch(...)` over the restricted
+ *   `clearcod_app` pool (`EXECUTE` on gateway only, zero direct financial DML).
+ * - Inside PostgreSQL, coordinates permission re-verification with concurrent
+ *   membership changes via shared `clearcod:org-team:<org_id>` advisory lock
+ *   + `FOR KEY SHARE`, enforces durable SHA-256 idempotency, deterministic
+ *   `receipts -> settlement_batches` locks, and atomic audit logging.
+ * - Bounded retry applies ONLY when PostgreSQL explicitly reports a rolled-back
+ *   concurrency failure (`40001`, `40P01`, `55P03`), never blindly retrying
+ *   uncertain commit outcomes.
  */
 export async function executeAuthenticatedReceiptAllocation(
   requestHeaders: Headers,
   payload: AuthenticatedReceiptAllocationRequest,
   options?: AllocateReceiptOptions,
-): Promise<AllocateReceiptResult> {
+): Promise<{
+  readonly organizationId: string;
+  readonly actorUserId: string;
+  readonly result: AllocateReceiptResult;
+}> {
   let ctx;
   try {
-    ctx = await requireOrganizationPermission(requestHeaders, "receipts:write");
+    ctx = await requireOrganizationPermission(
+      requestHeaders,
+      "receipts:allocate",
+    );
   } catch (error: unknown) {
     if (error instanceof OrganizationServiceError) {
       if (
@@ -56,6 +72,9 @@ export async function executeAuthenticatedReceiptAllocation(
           "Inactive or suspended members cannot perform financial operations.",
         );
       }
+      if (error.code === "WORKSPACE_SELECTION_REQUIRED") {
+        throw error;
+      }
       throw new ReceiptAllocationError(
         "FORBIDDEN",
         "Your current workspace membership cannot allocate receipts.",
@@ -66,7 +85,7 @@ export async function executeAuthenticatedReceiptAllocation(
 
   const pool = getAppDbPool();
 
-  return withFinancialConcurrencyRetry(async () => {
+  const result = await withFinancialConcurrencyRetry(async () => {
     const client = await pool.connect();
     try {
       return await allocateReceiptViaSecureGateway(
@@ -78,6 +97,7 @@ export async function executeAuthenticatedReceiptAllocation(
           receiptId: payload.receiptId,
           settlementBatchId: payload.settlementBatchId,
           allocatedPoisha: payload.allocatedPoisha,
+          idempotencyKey: payload.idempotencyKey,
           requestId: payload.requestId,
         },
         options,
@@ -86,4 +106,10 @@ export async function executeAuthenticatedReceiptAllocation(
       client.release();
     }
   });
+
+  return {
+    organizationId: ctx.organization.id,
+    actorUserId: ctx.identity.domainUserId,
+    result,
+  };
 }

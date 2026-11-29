@@ -100,12 +100,39 @@ export function parseDecimalBdtToBigIntPoisha(
  */
 export function formatBigIntPoishaToDecimal(poisha: bigint): string {
   assertValidPgBigIntPoisha(poisha, "poisha");
+  return formatExactBigIntPoishaToDecimal(poisha);
+}
+
+/**
+ * Formats an arbitrary-precision bigint poisha sum (including multi-row PostgreSQL
+ * NUMERIC sums that may exceed 64-bit BIGINT) into an exact decimal BDT string
+ * without floating-point arithmetic.
+ */
+export function formatExactBigIntPoishaToDecimal(poisha: bigint): string {
   const isNegative = poisha < ZERO_POISHA;
   const abs = isNegative ? -poisha : poisha;
   const whole = abs / POISHA_PER_BDT;
   const remainder = abs % POISHA_PER_BDT;
   const formatted = `${whole.toString()}.${remainder.toString().padStart(2, "0")}`;
   return isNegative ? `-${formatted}` : formatted;
+}
+
+/**
+ * Parses an exact PostgreSQL NUMERIC/BIGINT integer string (arbitrary precision)
+ * into a JavaScript bigint poisha value without floating-point math.
+ */
+export function parseExactBigIntPoishaString(
+  raw: string | bigint,
+  label = "poisha",
+): bigint {
+  if (typeof raw === "bigint") {
+    return raw;
+  }
+  const trimmed = raw.trim();
+  if (!INTEGER_STRING_PATTERN.test(trimmed)) {
+    throw new TypeError(`${label} must be an exact integer poisha string.`);
+  }
+  return BigInt(trimmed);
 }
 
 /**

@@ -273,7 +273,7 @@ describe("ClearCOD Step 07A — Live Financial Integrity, Concurrency & Write-Ga
       await ownerClient.query("GRANT clearcod_financial_definer TO CURRENT_USER");
       await ownerClient.query("SET LOCAL ROLE clearcod_financial_definer");
       await ownerClient.query(
-        `GRANT EXECUTE ON FUNCTION public.app_allocate_receipt_to_batch(text, uuid, uuid, uuid, bigint, text) TO ${tempGwRole}`,
+        `GRANT EXECUTE ON FUNCTION public.app_allocate_receipt_to_batch(text, uuid, uuid, uuid, bigint, text, text) TO ${tempGwRole}`,
       );
       await ownerClient.query("RESET ROLE");
       await ownerClient.query("REVOKE clearcod_financial_definer FROM CURRENT_USER");
@@ -376,7 +376,7 @@ describe("ClearCOD Step 07A — Live Financial Integrity, Concurrency & Write-Ga
           await ownerClient.query("GRANT clearcod_financial_definer TO CURRENT_USER");
           await ownerClient.query("SET LOCAL ROLE clearcod_financial_definer");
           await ownerClient.query(
-            `REVOKE ALL ON FUNCTION public.app_allocate_receipt_to_batch(text, uuid, uuid, uuid, bigint, text) FROM ${tempGwRole}`,
+            `REVOKE ALL ON FUNCTION public.app_allocate_receipt_to_batch(text, uuid, uuid, uuid, bigint, text, text) FROM ${tempGwRole}`,
           );
           await ownerClient.query("RESET ROLE");
           await ownerClient.query("REVOKE clearcod_financial_definer FROM CURRENT_USER");
@@ -1396,25 +1396,31 @@ describe("ClearCOD Step 07A — Live Financial Integrity, Concurrency & Write-Ga
     for (const row of privRes.rows) {
       assert.equal(row.pub, false, `PUBLIC must NOT execute ${row.proname}`);
       assert.equal(row.auth, false, `clearcod_auth must NOT execute ${row.proname}`);
-      assert.equal(row.app, false, `clearcod_app must NOT execute ${row.proname} in Step 07A`);
+      if (row.proname === "app_allocate_receipt_to_batch") {
+        // Step 07B intentionally granted EXECUTE strictly on the approved financial gateway to clearcod_app
+        assert.equal(row.app, true, "clearcod_app must have approved EXECUTE on app_allocate_receipt_to_batch");
+      } else {
+        assert.equal(row.app, false, `clearcod_app must NOT execute trigger function ${row.proname}`);
+      }
     }
 
-    // 2. Live execution attempt as clearcod_app fails with 42501 (both gateway & direct DML)
+    // 2. Live execution attempt as clearcod_app: direct financial DML MUST still fail with 42501,
+    //    and invoking gateway for another org / invalid context MUST still fail closed!
     const appClient = await appPool.connect();
     try {
       await appClient.query("BEGIN");
       await appClient.query("SELECT set_config('app.current_org_id', $1, true)", [orgA.orgId]);
 
-      await appClient.query("SAVEPOINT sp_app_gw");
+      await appClient.query("SAVEPOINT sp_app_xorg");
       await assert.rejects(
         () =>
           appClient.query(
             "SELECT * FROM public.app_allocate_receipt_to_batch($1, $2, $3, $4, $5, $6)",
-            [orgA.ownerAuthId, orgA.orgId, orgB.receiptId, orgB.batchId, "1000", "app-denied"],
+            [orgA.ownerAuthId, orgB.orgId, orgB.receiptId, orgB.batchId, "1000", "app-xorg-denied"],
           ),
         (err: unknown) => (err as { code?: string })?.code === "42501",
       );
-      await appClient.query("ROLLBACK TO SAVEPOINT sp_app_gw");
+      await appClient.query("ROLLBACK TO SAVEPOINT sp_app_xorg");
 
       await appClient.query("SAVEPOINT sp_app_dml");
       await assert.rejects(

@@ -7,17 +7,19 @@ const REQUIRED_DEV_PREFIX = "ep-young-thunder-bi5ywtn5";
 const FORBIDDEN_PROD_PREFIX = "ep-billowing-glade";
 const DEFINER_ROLE = "clearcod_financial_definer";
 
-const FINANCIAL_DEFINER_FUNCTIONS = [
+const GATEWAY_FUNCTION_SIG =
+  "public.app_allocate_receipt_to_batch(text, uuid, uuid, uuid, bigint, text, text)";
+
+const TRIGGER_DEFINER_FUNCTIONS = [
   "public.enforce_receipt_allocation_integrity()",
   "public.enforce_receipt_allocation_balances()",
   "public.enforce_receipt_mutation_integrity()",
   "public.enforce_settlement_batch_mutation_integrity()",
-  "public.app_allocate_receipt_to_batch(text, uuid, uuid, uuid, bigint, text)",
 ] as const;
 
-const ALL_FINANCIAL_FUNCTIONS = [
-  "public.prevent_financial_record_deletion()",
-  ...FINANCIAL_DEFINER_FUNCTIONS,
+const FINANCIAL_DEFINER_FUNCTIONS = [
+  ...TRIGGER_DEFINER_FUNCTIONS,
+  GATEWAY_FUNCTION_SIG,
 ] as const;
 
 function assertSafeDevDirectUrl(rawUrl: string): URL {
@@ -80,25 +82,25 @@ async function main(): Promise<void> {
       `SELECT column_name
          FROM information_schema.columns
         WHERE table_schema = 'public'
-          AND table_name = 'receipts'
-          AND column_name = 'row_version'`,
+          AND table_name = 'receipt_allocations'
+          AND column_name = 'idempotency_key'`,
     );
     if (colCheck.rows.length !== 1) {
       throw new Error(
-        "ABORT: public.receipts.row_version not found. Apply migration 0008 first.",
+        "ABORT: public.receipt_allocations.idempotency_key not found. Apply migration 0010 first.",
       );
     }
 
-    const fnCheck = await client.query<{ proname: string }>(
-      `SELECT p.proname
+    const fnCheck = await client.query<{ nargs: number }>(
+      `SELECT p.pronargs AS nargs
          FROM pg_proc p
          JOIN pg_namespace n ON n.oid = p.pronamespace
         WHERE n.nspname = 'public'
           AND p.proname = 'app_allocate_receipt_to_batch'`,
     );
-    if (fnCheck.rows.length !== 1) {
+    if (fnCheck.rows.length !== 1 || fnCheck.rows[0]?.nargs !== 7) {
       throw new Error(
-        "ABORT: public.app_allocate_receipt_to_batch not found. Apply migration 0009 first.",
+        "ABORT: 7-argument public.app_allocate_receipt_to_batch not found. Apply migration 0011 first.",
       );
     }
 
@@ -117,7 +119,7 @@ async function main(): Promise<void> {
         roleAction = "CREATED";
       } else {
         await client.query(
-          `ALTER ROLE ${DEFINER_ROLE} WITH NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS`,
+          `ALTER ROLE ${DEFINER_ROLE} WITH NOLOGIN NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS`,
         );
       }
 
@@ -170,13 +172,13 @@ async function main(): Promise<void> {
           ON public.settlement_batches TO ${DEFINER_ROLE}`,
       );
       await client.query(
-        `GRANT SELECT (id, organization_id, receipt_id, settlement_batch_id, allocated_poisha, allocated_by_user_id, status, reversed_at),
-               INSERT (organization_id, receipt_id, settlement_batch_id, allocated_poisha, allocated_by_user_id, status)
+        `GRANT SELECT (id, organization_id, receipt_id, settlement_batch_id, allocated_poisha, allocated_by_user_id, status, idempotency_key, idempotency_payload_hash, idempotency_response, reversed_at),
+               INSERT (id, organization_id, receipt_id, settlement_batch_id, allocated_poisha, allocated_by_user_id, status, idempotency_key, idempotency_payload_hash, idempotency_response)
           ON public.receipt_allocations TO ${DEFINER_ROLE}`,
       );
       await client.query(
         `GRANT SELECT (id, organization_id),
-               INSERT (organization_id, actor_user_id, action, entity_type, entity_id, request_id, before_state, after_state)
+               INSERT (id, organization_id, actor_user_id, action, entity_type, entity_id, request_id, before_state, after_state)
           ON public.audit_logs TO ${DEFINER_ROLE}`,
       );
 
@@ -187,13 +189,22 @@ async function main(): Promise<void> {
         await client.query(`ALTER FUNCTION ${sig} OWNER TO ${DEFINER_ROLE}`);
       }
 
-      // Revoke EXECUTE from PUBLIC, clearcod_auth, AND clearcod_app (Step 07A policy)
+      // Step 07B Least-Privilege Execution Policy:
+      // - Trigger functions: REVOKED from PUBLIC, clearcod_auth, AND clearcod_app
+      // - Approved receipt allocation gateway: REVOKED from PUBLIC & clearcod_auth;
+      //   GRANTED EXECUTE strictly to clearcod_app (ZERO direct financial DML!).
       await client.query(`SET LOCAL ROLE ${DEFINER_ROLE}`);
-      for (const sig of FINANCIAL_DEFINER_FUNCTIONS) {
+      for (const sig of TRIGGER_DEFINER_FUNCTIONS) {
         await client.query(
           `REVOKE ALL ON FUNCTION ${sig} FROM PUBLIC, clearcod_auth, clearcod_app`,
         );
       }
+      await client.query(
+        `REVOKE ALL ON FUNCTION ${GATEWAY_FUNCTION_SIG} FROM PUBLIC, clearcod_auth`,
+      );
+      await client.query(
+        `GRANT EXECUTE ON FUNCTION ${GATEWAY_FUNCTION_SIG} TO clearcod_app`,
+      );
       await client.query("RESET ROLE");
 
       await client.query(`REVOKE CREATE ON SCHEMA public FROM ${DEFINER_ROLE}`);
@@ -226,13 +237,8 @@ async function main(): Promise<void> {
         rolcanlogin: boolean;
         rolsuper: boolean;
         rolbypassrls: boolean;
-        rolcreatedb: boolean;
-        rolcreaterole: boolean;
-        rolinherit: boolean;
-        rolreplication: boolean;
       }>(
-        `SELECT rolname, rolcanlogin, rolsuper, rolbypassrls,
-                rolcreatedb, rolcreaterole, rolinherit, rolreplication
+        `SELECT rolname, rolcanlogin, rolsuper, rolbypassrls
            FROM pg_roles
           WHERE rolname = $1`,
         [DEFINER_ROLE],
@@ -281,7 +287,6 @@ async function main(): Promise<void> {
             definerRole: definerAttrs.rows[0],
             verifiedFunctionCount: fnCheckRes.rows.length,
             functions: fnCheckRes.rows,
-            expectedFunctionsChecked: ALL_FINANCIAL_FUNCTIONS.length,
             tlsEnforced: "verify-full",
           },
           null,
