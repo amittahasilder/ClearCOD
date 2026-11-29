@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
@@ -10,6 +11,7 @@ import {
   validatePasswordStrength,
   validateRegistrationInput,
 } from "../src/lib/auth/validation.ts";
+import { validateSameOriginRequest } from "../src/server/auth/origin-guard.ts";
 import { betterAuthDrizzleSchema } from "../src/server/db/auth-schema.ts";
 import { createEmailDeliveryService } from "../src/server/email/delivery.ts";
 import {
@@ -249,3 +251,72 @@ test("email templates escape HTML entities safely", () => {
   });
   assert.equal(changed.kind, "password_changed");
 });
+
+test("same-origin CSRF guard allows matching origin and blocks cross-origin or missing origin requests", () => {
+  const trusted = "http://127.0.0.1:3001";
+
+  assert.equal(
+    validateSameOriginRequest(new Headers({ origin: trusted }), trusted).ok,
+    true,
+  );
+  assert.equal(
+    validateSameOriginRequest(
+      new Headers({ referer: `${trusted}/account` }),
+      trusted,
+    ).ok,
+    true,
+  );
+  assert.equal(
+    validateSameOriginRequest(
+      new Headers({ origin: "https://evil.example.com" }),
+      trusted,
+    ).ok,
+    false,
+  );
+  assert.equal(
+    validateSameOriginRequest(new Headers({ origin: "null" }), trusted).ok,
+    false,
+  );
+  assert.equal(
+    validateSameOriginRequest(new Headers(), trusted).ok,
+    false,
+  );
+  assert.equal(
+    validateSameOriginRequest(
+      new Headers({ origin: trusted, "sec-fetch-site": "cross-site" }),
+      trusted,
+    ).ok,
+    false,
+  );
+});
+
+test("identity mapping SQL migrations enforce FK restrict, uniqueness, immutability, safe search_path, and PUBLIC revocation", () => {
+  const mig0003 = readFileSync(
+    "drizzle/migrations/0003_user_identity_mapping.sql",
+    "utf8",
+  );
+  const mig0004 = readFileSync(
+    "drizzle/migrations/0004_identity_mapping_security.sql",
+    "utf8",
+  );
+
+  assert.match(mig0003, /ADD COLUMN "auth_user_id" text/i);
+  assert.match(mig0003, /REFERENCES "auth"\."user"\("id"\) ON DELETE restrict/i);
+  assert.match(mig0003, /UNIQUE\("auth_user_id"\)/i);
+  assert.equal(/ON DELETE cascade/i.test(mig0003), false);
+
+  assert.match(mig0004, /SECURITY DEFINER/i);
+  assert.match(mig0004, /SET search_path = pg_catalog, pg_temp/i);
+  assert.match(
+    mig0004,
+    /REVOKE ALL ON FUNCTION public\.get_authenticated_user_identity\(text\) FROM PUBLIC/i,
+  );
+  assert.match(
+    mig0004,
+    /REVOKE ALL ON FUNCTION public\.ensure_authenticated_user_identity\(text\) FROM PUBLIC/i,
+  );
+  assert.match(mig0004, /CREATE TRIGGER users_immutable_auth_mapping_trg/i);
+  assert.equal(/EXECUTE\s+'/i.test(mig0004), false);
+  assert.equal(/postgres(?:ql)?:\/\//i.test(mig0003 + mig0004), false);
+});
+

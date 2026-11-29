@@ -11,6 +11,7 @@
     "test": "node --test tests/*.test.ts",
     "test:integration": "node --test tests/integration/db-security-concurrency.integration.test.ts",
     "test:auth": "node --test tests/integration/auth-security.integration.test.ts",
+    "test:identity": "node --test tests/integration/user-identity.integration.test.ts",
     "db:check": "node scripts/db-check.ts",
     "db:verify-role": "node scripts/db-verify-app-role.ts"
   },

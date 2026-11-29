@@ -5,13 +5,19 @@ import { redirect } from "next/navigation";
 
 import { AuthShell } from "@/components/auth/auth-shell";
 import { LogoutButton } from "@/components/auth/logout-button";
-import { getAuth } from "@/server/auth/auth";
+import { ProfileSetupCard } from "@/components/auth/profile-setup-card";
+import {
+  getAuthenticatedDomainIdentity,
+  IdentityMappingError,
+  type DomainUserIdentity,
+  type VerifiedAuthSession,
+} from "@/server/services/user-identity";
 
 export const instant = false;
 
 export const metadata: Metadata = {
   title: "Account — ClearCOD",
-  description: "Your ClearCOD verified authentication profile.",
+  description: "Your ClearCOD verified authentication and application profile.",
 };
 
 function formatIsoDateUtc(value: Date | string): string {
@@ -24,20 +30,28 @@ function formatIsoDateUtc(value: Date | string): string {
 
 export default async function AccountPage() {
   const requestHeaders = await headers();
-  const sessionResult = await getAuth().api.getSession({
-    headers: requestHeaders,
-  });
 
-  if (!sessionResult?.session || !sessionResult.user) {
-    redirect("/login");
+  let session!: VerifiedAuthSession;
+  let domainIdentity: DomainUserIdentity | null = null;
+  let profileLookupError: string | null = null;
+
+  try {
+    const resolved = await getAuthenticatedDomainIdentity(requestHeaders);
+    session = resolved.session;
+    domainIdentity = resolved.identity;
+  } catch (error: unknown) {
+    if (error instanceof IdentityMappingError) {
+      if (error.code === "UNAUTHENTICATED") {
+        redirect("/login");
+      }
+      if (error.code === "EMAIL_NOT_VERIFIED") {
+        redirect("/verify-email?reason=unverified");
+      }
+      profileLookupError = error.message;
+    } else {
+      throw error;
+    }
   }
-
-  // Reject any previously created unverified session from accessing protected account pages.
-  if (!sessionResult.user.emailVerified) {
-    redirect("/verify-email?reason=unverified");
-  }
-
-  const { user, session } = sessionResult;
 
   return (
     <AuthShell wide>
@@ -58,57 +72,87 @@ export default async function AccountPage() {
           <LogoutButton />
         </div>
 
-        <dl className="mt-6 divide-y divide-slate-200 text-sm">
-          <div className="flex flex-col justify-between gap-1 py-3.5 sm:flex-row sm:items-center">
-            <dt className="font-medium text-slate-500">Full Name</dt>
-            <dd className="font-medium text-[#0B1B34]">{user.name}</dd>
+        {profileLookupError ? (
+          <div
+            role="alert"
+            className="mt-6 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+          >
+            {profileLookupError}
           </div>
+        ) : (
+          <>
+            <dl className="mt-6 divide-y divide-slate-200 text-sm">
+              <div className="flex flex-col justify-between gap-1 py-3.5 sm:flex-row sm:items-center">
+                <dt className="font-medium text-slate-500">Full Name</dt>
+                <dd className="font-medium text-[#0B1B34]">{session.name}</dd>
+              </div>
 
-          <div className="flex flex-col justify-between gap-1 py-3.5 sm:flex-row sm:items-center">
-            <dt className="font-medium text-slate-500">Email Address</dt>
-            <dd className="font-mono text-xs font-medium text-[#0B1B34] sm:text-sm">
-              {user.email}
-            </dd>
-          </div>
+              <div className="flex flex-col justify-between gap-1 py-3.5 sm:flex-row sm:items-center">
+                <dt className="font-medium text-slate-500">Email Address</dt>
+                <dd className="font-mono text-xs font-medium text-[#0B1B34] sm:text-sm">
+                  {session.email}
+                </dd>
+              </div>
 
-          <div className="flex flex-col justify-between gap-1 py-3.5 sm:flex-row sm:items-center">
-            <dt className="font-medium text-slate-500">Email Verification</dt>
-            <dd>
-              <span className="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-800">
-                Verified
-              </span>
-            </dd>
-          </div>
+              <div className="flex flex-col justify-between gap-1 py-3.5 sm:flex-row sm:items-center">
+                <dt className="font-medium text-slate-500">
+                  Email Verification
+                </dt>
+                <dd>
+                  <span className="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-800">
+                    Verified
+                  </span>
+                </dd>
+              </div>
 
-          <div className="flex flex-col justify-between gap-1 py-3.5 sm:flex-row sm:items-center">
-            <dt className="font-medium text-slate-500">Auth User ID</dt>
-            <dd className="font-mono text-xs text-slate-600">{user.id}</dd>
-          </div>
+              <div className="flex flex-col justify-between gap-1 py-3.5 sm:flex-row sm:items-center">
+                <dt className="font-medium text-slate-500">
+                  Application Profile
+                </dt>
+                <dd>
+                  {domainIdentity ? (
+                    <span className="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-800">
+                      Ready
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-900">
+                      Setup Required
+                    </span>
+                  )}
+                </dd>
+              </div>
 
-          <div className="flex flex-col justify-between gap-1 py-3.5 sm:flex-row sm:items-center">
-            <dt className="font-medium text-slate-500">Account Created</dt>
-            <dd className="font-mono text-xs text-slate-600">
-              {formatIsoDateUtc(user.createdAt)}
-            </dd>
-          </div>
+              <div className="flex flex-col justify-between gap-1 py-3.5 sm:flex-row sm:items-center">
+                <dt className="font-medium text-slate-500">Account Created</dt>
+                <dd className="font-mono text-xs text-slate-600">
+                  {formatIsoDateUtc(session.userCreatedAt)}
+                </dd>
+              </div>
 
-          <div className="flex flex-col justify-between gap-1 py-3.5 sm:flex-row sm:items-center">
-            <dt className="font-medium text-slate-500">Session Expires</dt>
-            <dd className="font-mono text-xs text-slate-600">
-              {formatIsoDateUtc(session.expiresAt)}
-            </dd>
-          </div>
-        </dl>
+              <div className="flex flex-col justify-between gap-1 py-3.5 sm:flex-row sm:items-center">
+                <dt className="font-medium text-slate-500">Session Expires</dt>
+                <dd className="font-mono text-xs text-slate-600">
+                  {formatIsoDateUtc(session.sessionExpiresAt)}
+                </dd>
+              </div>
+            </dl>
+
+            <ProfileSetupCard
+              initialMapped={Boolean(domainIdentity)}
+              initialCreatedAt={domainIdentity?.createdAt}
+            />
+          </>
+        )}
 
         <div className="mt-6 rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs leading-5 text-slate-600">
           <p className="font-semibold text-[#0B1B34]">
-            Milestone Scope Notice (Step 06B.1)
+            Milestone Scope Notice (Step 06B.2)
           </p>
           <p className="mt-1">
-            Email verification and password recovery are active in the isolated{" "}
-            <span className="font-mono">auth</span> schema. Organization
-            onboarding, role-based access control, and merchant financial records
-            are not connected yet and will be introduced in the next milestone.
+            Verified sign-in accounts can now initialize their personal ClearCOD
+            application profile securely. Organization onboarding, role-based
+            access control, and merchant financial records remain disconnected
+            until the next milestone.
           </p>
           <div className="mt-3 flex flex-wrap gap-4">
             <Link

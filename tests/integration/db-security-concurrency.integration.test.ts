@@ -528,7 +528,7 @@ describe("ClearCOD Live PostgreSQL RLS & Financial Concurrency Integration Suite
           `REVOKE ALL ON ALL TABLES IN SCHEMA public FROM ${tempWriterRole}`,
         );
         await adminClient.query(
-          `REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public FROM ${tempWriterRole}`,
+          `REVOKE ALL ON FUNCTION public.app_current_org_id() FROM ${tempWriterRole}`,
         );
         await adminClient.query(
           `REVOKE ALL ON SCHEMA public FROM ${tempWriterRole}`,

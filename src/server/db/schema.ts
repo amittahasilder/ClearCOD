@@ -17,6 +17,8 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 
+import { authUser } from "./auth-schema.ts";
+
 /**
  * ClearCOD Multi-Tenant PostgreSQL MVP Schema (12 Essential Tables)
  *
@@ -37,6 +39,9 @@ export const users = pgTable(
   "users",
   {
     id: uuid("id").defaultRandom().primaryKey(),
+    authUserId: text("auth_user_id").references(() => authUser.id, {
+      onDelete: "restrict",
+    }),
     email: text("email").notNull(),
     fullName: text("full_name").notNull(),
     passwordHash: text("password_hash"),
@@ -49,7 +54,12 @@ export const users = pgTable(
       .defaultNow(),
   },
   (table) => [
+    unique("users_auth_user_id_uq").on(table.authUserId),
     uniqueIndex("users_email_lower_uidx").on(sql`lower(${table.email})`),
+    check(
+      "users_auth_user_id_nonempty_chk",
+      sql`${table.authUserId} IS NULL OR length(trim(${table.authUserId})) >= 1`,
+    ),
     check("users_email_length_chk", sql`length(trim(${table.email})) > 3`),
     check(
       "users_full_name_length_chk",
