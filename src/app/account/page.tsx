@@ -6,6 +6,11 @@ import { redirect } from "next/navigation";
 import { AuthShell } from "@/components/auth/auth-shell";
 import { LogoutButton } from "@/components/auth/logout-button";
 import { ProfileSetupCard } from "@/components/auth/profile-setup-card";
+import { ROLE_LABELS } from "@/lib/organizations/validation";
+import {
+  listAuthorizedOrganizations,
+  type UserOrganizationMembershipSummary,
+} from "@/server/services/organization-context";
 import {
   getAuthenticatedDomainIdentity,
   IdentityMappingError,
@@ -33,12 +38,21 @@ export default async function AccountPage() {
 
   let session!: VerifiedAuthSession;
   let domainIdentity: DomainUserIdentity | null = null;
+  let activeWorkspace: UserOrganizationMembershipSummary | null = null;
+  let hasInactiveMembership = false;
   let profileLookupError: string | null = null;
 
   try {
     const resolved = await getAuthenticatedDomainIdentity(requestHeaders);
     session = resolved.session;
     domainIdentity = resolved.identity;
+
+    if (domainIdentity) {
+      const orgSummary = await listAuthorizedOrganizations(requestHeaders);
+      activeWorkspace = orgSummary.activeWorkspaces[0] ?? null;
+      hasInactiveMembership =
+        !activeWorkspace && orgSummary.allMemberships.length > 0;
+    }
   } catch (error: unknown) {
     if (error instanceof IdentityMappingError) {
       if (error.code === "UNAUTHENTICATED") {
@@ -65,8 +79,8 @@ export default async function AccountPage() {
               Account Profile
             </h1>
             <p className="mt-1.5 text-sm text-slate-600">
-              Session and email verification status confirmed server-side
-              against the ClearCOD authentication database.
+              Session, email verification, and workspace status confirmed
+              server-side.
             </p>
           </div>
           <LogoutButton />
@@ -123,6 +137,32 @@ export default async function AccountPage() {
               </div>
 
               <div className="flex flex-col justify-between gap-1 py-3.5 sm:flex-row sm:items-center">
+                <dt className="font-medium text-slate-500">
+                  Business Workspace
+                </dt>
+                <dd>
+                  {activeWorkspace ? (
+                    <span className="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-800">
+                      {activeWorkspace.organization.name} (
+                      {ROLE_LABELS[activeWorkspace.membership.role]})
+                    </span>
+                  ) : hasInactiveMembership ? (
+                    <span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-900">
+                      Membership Inactive / Pending
+                    </span>
+                  ) : domainIdentity ? (
+                    <span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-900">
+                      Setup Required
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center rounded-full border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">
+                      Complete Profile First
+                    </span>
+                  )}
+                </dd>
+              </div>
+
+              <div className="flex flex-col justify-between gap-1 py-3.5 sm:flex-row sm:items-center">
                 <dt className="font-medium text-slate-500">Account Created</dt>
                 <dd className="font-mono text-xs text-slate-600">
                   {formatIsoDateUtc(session.userCreatedAt)}
@@ -140,19 +180,67 @@ export default async function AccountPage() {
             <ProfileSetupCard
               initialMapped={Boolean(domainIdentity)}
               initialCreatedAt={domainIdentity?.createdAt}
+              hasActiveWorkspace={Boolean(activeWorkspace) || hasInactiveMembership}
             />
+
+            {activeWorkspace && (
+              <section
+                aria-labelledby="workspace-ready-heading"
+                className="mt-5 rounded-xl border border-blue-200 bg-blue-50/60 p-5"
+              >
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <p className="text-xs font-semibold uppercase tracking-wider text-[#1D4ED8]">
+                      Active Business Workspace
+                    </p>
+                    <h2
+                      id="workspace-ready-heading"
+                      className="mt-1 text-base font-semibold text-[#0B1B34]"
+                    >
+                      {activeWorkspace.organization.name}
+                    </h2>
+                    <p className="mt-1 text-xs text-slate-600">
+                      Role: {ROLE_LABELS[activeWorkspace.membership.role]} •{" "}
+                      Bangladesh ({activeWorkspace.organization.currencyCode}) •{" "}
+                      {activeWorkspace.organization.timezone}
+                    </p>
+                  </div>
+                  <Link
+                    href="/dashboard"
+                    className="inline-flex shrink-0 items-center justify-center rounded-lg bg-[#1D4ED8] px-4 py-2.5 text-sm font-medium text-white shadow-xs transition-colors hover:bg-[#1E40AF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
+                  >
+                    Open Dashboard →
+                  </Link>
+                </div>
+              </section>
+            )}
+
+            {hasInactiveMembership && (
+              <div
+                role="alert"
+                className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs leading-5 text-amber-900"
+              >
+                <p className="font-semibold">
+                  Workspace membership is currently inactive or pending
+                </p>
+                <p className="mt-1">
+                  Dashboard access and self-service workspace creation are
+                  paused while your existing workspace membership is not active.
+                </p>
+              </div>
+            )}
           </>
         )}
 
         <div className="mt-6 rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs leading-5 text-slate-600">
           <p className="font-semibold text-[#0B1B34]">
-            Milestone Scope Notice (Step 06B.2)
+            Milestone Scope Notice (Step 06C)
           </p>
           <p className="mt-1">
-            Verified sign-in accounts can now initialize their personal ClearCOD
-            application profile securely. Organization onboarding, role-based
-            access control, and merchant financial records remain disconnected
-            until the next milestone.
+            Verified, mapped accounts can now create their initial ClearCOD
+            business workspace and access the protected dashboard foundation.
+            Team invitations, role editing, and financial write workflows will
+            be added in upcoming milestones.
           </p>
           <div className="mt-3 flex flex-wrap gap-4">
             <Link

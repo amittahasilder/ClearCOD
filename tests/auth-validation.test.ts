@@ -11,6 +11,11 @@ import {
   validatePasswordStrength,
   validateRegistrationInput,
 } from "../src/lib/auth/validation.ts";
+import {
+  generateOrganizationSlug,
+  hasAuthorizedRole,
+  validateOnboardingInput,
+} from "../src/lib/organizations/validation.ts";
 import { validateSameOriginRequest } from "../src/server/auth/origin-guard.ts";
 import { betterAuthDrizzleSchema } from "../src/server/db/auth-schema.ts";
 import { createEmailDeliveryService } from "../src/server/email/delivery.ts";
@@ -319,4 +324,52 @@ test("identity mapping SQL migrations enforce FK restrict, uniqueness, immutabil
   assert.equal(/EXECUTE\s+'/i.test(mig0004), false);
   assert.equal(/postgres(?:ql)?:\/\//i.test(mig0003 + mig0004), false);
 });
+
+test("validates organization onboarding inputs, slug generation, RBAC helpers, and migration 0005 SQL security", () => {
+  const valid = validateOnboardingInput({
+    businessName: "  Dhaka   Loom & Apparel Ltd.  ",
+    country: "BD",
+    currency: "BDT",
+    timezone: "Asia/Dhaka",
+  });
+  assert.equal(valid.ok, true);
+  assert.equal(valid.normalized?.businessName, "Dhaka Loom & Apparel Ltd.");
+  assert.equal(valid.normalized?.country, "BD");
+  assert.equal(valid.normalized?.currency, "BDT");
+  assert.equal(valid.normalized?.timezone, "Asia/Dhaka");
+
+  const invalid = validateOnboardingInput({
+    businessName: "A",
+    country: "US",
+    currency: "USD",
+    timezone: "America/New_York",
+  });
+  assert.equal(invalid.ok, false);
+  assert.ok(invalid.fieldErrors.businessName);
+  assert.ok(invalid.fieldErrors.country);
+  assert.ok(invalid.fieldErrors.currency);
+  assert.ok(invalid.fieldErrors.timezone);
+
+  const slug1 = generateOrganizationSlug("Dhaka Loom & Apparel Ltd.", "a1b2c3d4");
+  const slug2 = generateOrganizationSlug("ঢাকা শপ", "deadbeef");
+  assert.match(slug1, /^[a-z0-9]+(?:-[a-z0-9]+)*$/);
+  assert.match(slug2, /^merchant-deadbeef$/);
+
+  assert.equal(hasAuthorizedRole("OWNER", ["OWNER", "ADMIN"]), true);
+  assert.equal(hasAuthorizedRole("VIEWER", ["OWNER", "ADMIN"]), false);
+
+  const mig0005 = readFileSync(
+    "drizzle/migrations/0005_organization_onboarding_security.sql",
+    "utf8",
+  );
+  assert.match(mig0005, /CREATE OR REPLACE FUNCTION public\.app_current_user_id\(\)/i);
+  assert.match(mig0005, /SECURITY DEFINER/i);
+  assert.match(mig0005, /SET search_path = pg_catalog, pg_temp/i);
+  assert.match(mig0005, /pg_advisory_xact_lock/i);
+  assert.match(mig0005, /'ORGANIZATION_CREATED'/);
+  assert.match(mig0005, /REVOKE ALL ON FUNCTION public\.create_initial_organization_for_user/i);
+  assert.equal(/EXECUTE\s+'/i.test(mig0005), false);
+  assert.equal(/postgres(?:ql)?:\/\//i.test(mig0005), false);
+});
+
 

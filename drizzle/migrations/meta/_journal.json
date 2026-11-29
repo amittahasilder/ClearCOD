@@ -36,6 +36,13 @@
       "when": 1795931745916,
       "tag": "0004_identity_mapping_security",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1795933318166,
+      "tag": "0005_organization_onboarding_security",
+      "breakpoints": true
     }
   ]
 }

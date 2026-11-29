@@ -1,11 +1,13 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 interface ProfileSetupCardProps {
   readonly initialMapped: boolean;
   readonly initialCreatedAt?: string;
+  readonly hasActiveWorkspace?: boolean;
 }
 
 function formatUtcTimestamp(iso: string): string {
@@ -19,6 +21,7 @@ function formatUtcTimestamp(iso: string): string {
 export function ProfileSetupCard({
   initialMapped,
   initialCreatedAt,
+  hasActiveWorkspace = false,
 }: ProfileSetupCardProps) {
   const router = useRouter();
   const [mapped, setMapped] = useState(initialMapped);
@@ -68,7 +71,7 @@ export function ProfileSetupCard({
       }
       setSuccessMessage(
         payload.created
-          ? "Your ClearCOD application profile has been created. You are ready for organization onboarding in the next milestone."
+          ? "Your ClearCOD application profile has been created. You can now set up your business workspace."
           : "Your ClearCOD application profile is already linked and ready.",
       );
       setSubmitting(false);
@@ -141,7 +144,7 @@ export function ProfileSetupCard({
         </div>
       )}
 
-      {!mapped && (
+      {!mapped ? (
         <div className="mt-4">
           <button
             type="button"
@@ -152,6 +155,17 @@ export function ProfileSetupCard({
             {submitting ? "Completing profile setup..." : "Complete Profile Setup"}
           </button>
         </div>
+      ) : (
+        !hasActiveWorkspace && (
+          <div className="mt-4">
+            <Link
+              href="/onboarding"
+              className="inline-flex items-center justify-center rounded-lg bg-[#1D4ED8] px-4 py-2.5 text-sm font-medium text-white shadow-xs transition-colors hover:bg-[#1E40AF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
+            >
+              Set Up Business Workspace →
+            </Link>
+          </div>
+        )
       )}
     </section>
   );
