@@ -3,6 +3,10 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 
 import { DashboardShell } from "@/components/dashboard/dashboard-shell";
+import {
+  WorkspaceSelectorScreen,
+  type WorkspaceOption,
+} from "@/components/dashboard/workspace-selector-screen";
 import type { OrganizationRole } from "@/lib/organizations/validation";
 import {
   OrganizationServiceError,
@@ -17,6 +21,7 @@ export const metadata: Metadata = {
 };
 
 interface ResolvedDashboardData {
+  readonly organizationId: string;
   readonly organizationName: string;
   readonly organizationSlug: string;
   readonly currencyCode: string;
@@ -24,18 +29,25 @@ interface ResolvedDashboardData {
   readonly userFullName: string;
   readonly userEmail: string;
   readonly role: OrganizationRole;
+  readonly activeWorkspaces: readonly WorkspaceOption[];
 }
 
 export default async function DashboardPage() {
   const requestHeaders = await headers();
-  let workspace!: ResolvedDashboardData;
+  let workspace: ResolvedDashboardData | null = null;
+  let selectionOptions: readonly WorkspaceOption[] | null = null;
 
   try {
     workspace = await withAuthorizedTenantTransaction(
       requestHeaders,
-      {},
-      async ({ client, organization, membership, identity }) => {
-        // Confirm tenant-scoped organization read succeeds under FORCE RLS
+      { requiredPermission: "workspace:read" },
+      async ({
+        client,
+        organization,
+        membership,
+        identity,
+        activeWorkspaces,
+      }) => {
         const orgRes = await client.query<{
           id: string;
           name: string;
@@ -60,6 +72,7 @@ export default async function DashboardPage() {
         }
 
         return {
+          organizationId: scopedOrg.id,
           organizationName: scopedOrg.name,
           organizationSlug: scopedOrg.slug,
           currencyCode: scopedOrg.currency_code.trim(),
@@ -67,6 +80,14 @@ export default async function DashboardPage() {
           userFullName: identity.fullName,
           userEmail: identity.email,
           role: membership.role,
+          activeWorkspaces: activeWorkspaces.map((w) => ({
+            id: w.organization.id,
+            name: w.organization.name,
+            slug: w.organization.slug,
+            role: w.membership.role,
+            currencyCode: w.organization.currencyCode,
+            timezone: w.organization.timezone,
+          })),
         };
       },
     );
@@ -85,14 +106,43 @@ export default async function DashboardPage() {
         redirect("/onboarding");
       }
       if (
+        error.code === "WORKSPACE_SELECTION_REQUIRED" &&
+        error.availableWorkspaces
+      ) {
+        selectionOptions = error.availableWorkspaces.map((w) => ({
+          id: w.organization.id,
+          name: w.organization.name,
+          slug: w.organization.slug,
+          role: w.membership.role,
+          currencyCode: w.organization.currencyCode,
+          timezone: w.organization.timezone,
+        }));
+      } else if (
         error.code === "CONFLICTING_MEMBERSHIP" ||
-        error.code === "FORBIDDEN_ORGANIZATION"
+        error.code === "FORBIDDEN_ORGANIZATION" ||
+        error.code === "INSUFFICIENT_PERMISSION"
       ) {
         redirect("/account");
+      } else {
+        throw error;
       }
+    } else {
+      throw error;
     }
-    throw error;
   }
 
-  return <DashboardShell {...workspace} />;
+  if (selectionOptions) {
+    return (
+      <WorkspaceSelectorScreen
+        workspaces={selectionOptions}
+        destination="/dashboard"
+      />
+    );
+  }
+
+  if (!workspace) {
+    redirect("/account");
+  }
+
+  return <DashboardShell {...workspace} activeNav="overview" />;
 }

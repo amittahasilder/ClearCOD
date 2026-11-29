@@ -1,5 +1,6 @@
 import { IsolatedFileCaptureTransport } from "./file-capture-transport.ts";
 import {
+  buildOrganizationInvitationEmail,
   buildPasswordChangedNotification,
   buildPasswordResetEmail,
   buildVerificationEmail,
@@ -29,6 +30,14 @@ export interface AuthEmailDeliveryService {
     readonly recipientName: string;
     readonly recipientEmail: string;
     readonly changedAtUtc: string;
+  }): Promise<EmailSendResult>;
+  sendOrganizationInvitationEmail(params: {
+    readonly recipientEmail: string;
+    readonly inviterName: string;
+    readonly organizationName: string;
+    readonly roleLabel: string;
+    readonly invitationUrl: string;
+    readonly expiresInSeconds: number;
   }): Promise<EmailSendResult>;
 }
 
@@ -79,6 +88,15 @@ export function createEmailDeliveryService(
     async sendPasswordChangedNotification(params) {
       const { transport, from } = buildTransport(env, cwd);
       const message = buildPasswordChangedNotification({
+        ...params,
+        from,
+      });
+      return transport.send(message);
+    },
+
+    async sendOrganizationInvitationEmail(params) {
+      const { transport, from } = buildTransport(env, cwd);
+      const message = buildOrganizationInvitationEmail({
         ...params,
         from,
       });

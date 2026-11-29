@@ -13,6 +13,7 @@
     "test:auth": "node --test tests/integration/auth-security.integration.test.ts",
     "test:identity": "node --test tests/integration/user-identity.integration.test.ts",
     "test:organization": "node --test tests/integration/organization-onboarding.integration.test.ts",
+    "test:rbac": "node --test tests/integration/rbac-team.integration.test.ts",
     "db:check": "node scripts/db-check.ts",
     "db:verify-role": "node scripts/db-verify-app-role.ts"
   },

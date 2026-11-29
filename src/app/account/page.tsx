@@ -38,7 +38,7 @@ export default async function AccountPage() {
 
   let session!: VerifiedAuthSession;
   let domainIdentity: DomainUserIdentity | null = null;
-  let activeWorkspace: UserOrganizationMembershipSummary | null = null;
+  let activeWorkspaces: readonly UserOrganizationMembershipSummary[] = [];
   let hasInactiveMembership = false;
   let profileLookupError: string | null = null;
 
@@ -49,9 +49,9 @@ export default async function AccountPage() {
 
     if (domainIdentity) {
       const orgSummary = await listAuthorizedOrganizations(requestHeaders);
-      activeWorkspace = orgSummary.activeWorkspaces[0] ?? null;
+      activeWorkspaces = orgSummary.activeWorkspaces;
       hasInactiveMembership =
-        !activeWorkspace && orgSummary.allMemberships.length > 0;
+        activeWorkspaces.length === 0 && orgSummary.allMemberships.length > 0;
     }
   } catch (error: unknown) {
     if (error instanceof IdentityMappingError) {
@@ -141,10 +141,14 @@ export default async function AccountPage() {
                   Business Workspace
                 </dt>
                 <dd>
-                  {activeWorkspace ? (
+                  {activeWorkspaces.length === 1 ? (
                     <span className="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-800">
-                      {activeWorkspace.organization.name} (
-                      {ROLE_LABELS[activeWorkspace.membership.role]})
+                      {activeWorkspaces[0]!.organization.name} (
+                      {ROLE_LABELS[activeWorkspaces[0]!.membership.role]})
+                    </span>
+                  ) : activeWorkspaces.length > 1 ? (
+                    <span className="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-800">
+                      {activeWorkspaces.length} Active Workspaces
                     </span>
                   ) : hasInactiveMembership ? (
                     <span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-900">
@@ -180,10 +184,12 @@ export default async function AccountPage() {
             <ProfileSetupCard
               initialMapped={Boolean(domainIdentity)}
               initialCreatedAt={domainIdentity?.createdAt}
-              hasActiveWorkspace={Boolean(activeWorkspace) || hasInactiveMembership}
+              hasActiveWorkspace={
+                activeWorkspaces.length > 0 || hasInactiveMembership
+              }
             />
 
-            {activeWorkspace && (
+            {activeWorkspaces.length > 0 && (
               <section
                 aria-labelledby="workspace-ready-heading"
                 className="mt-5 rounded-xl border border-blue-200 bg-blue-50/60 p-5"
@@ -191,18 +197,27 @@ export default async function AccountPage() {
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <div>
                     <p className="text-xs font-semibold uppercase tracking-wider text-[#1D4ED8]">
-                      Active Business Workspace
+                      {activeWorkspaces.length === 1
+                        ? "Active Business Workspace"
+                        : "Authorized Business Workspaces"}
                     </p>
                     <h2
                       id="workspace-ready-heading"
                       className="mt-1 text-base font-semibold text-[#0B1B34]"
                     >
-                      {activeWorkspace.organization.name}
+                      {activeWorkspaces.length === 1
+                        ? activeWorkspaces[0]!.organization.name
+                        : `${activeWorkspaces.length} workspaces available`}
                     </h2>
                     <p className="mt-1 text-xs text-slate-600">
-                      Role: {ROLE_LABELS[activeWorkspace.membership.role]} •{" "}
-                      Bangladesh ({activeWorkspace.organization.currencyCode}) •{" "}
-                      {activeWorkspace.organization.timezone}
+                      {activeWorkspaces.length === 1
+                        ? `Role: ${ROLE_LABELS[activeWorkspaces[0]!.membership.role]} • Bangladesh (${activeWorkspaces[0]!.organization.currencyCode}) • ${activeWorkspaces[0]!.organization.timezone}`
+                        : activeWorkspaces
+                            .map(
+                              (w) =>
+                                `${w.organization.name} (${ROLE_LABELS[w.membership.role]})`,
+                            )
+                            .join(" • ")}
                     </p>
                   </div>
                   <Link
@@ -234,13 +249,12 @@ export default async function AccountPage() {
 
         <div className="mt-6 rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs leading-5 text-slate-600">
           <p className="font-semibold text-[#0B1B34]">
-            Milestone Scope Notice (Step 06C)
+            Milestone Scope Notice (Step 06D)
           </p>
           <p className="mt-1">
-            Verified, mapped accounts can now create their initial ClearCOD
-            business workspace and access the protected dashboard foundation.
-            Team invitations, role editing, and financial write workflows will
-            be added in upcoming milestones.
+            Team invitations, role-based access control, and multi-workspace
+            selection are active. Financial write workflows and courier API
+            integrations remain disabled until Step 07A.
           </p>
           <div className="mt-3 flex flex-wrap gap-4">
             <Link

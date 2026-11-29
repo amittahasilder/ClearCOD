@@ -7,6 +7,7 @@ const EXPECTED_TABLES = [
   "users",
   "organizations",
   "organization_memberships",
+  "organization_invitations",
   "couriers",
   "import_records",
   "orders",

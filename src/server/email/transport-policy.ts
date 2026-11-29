@@ -3,7 +3,8 @@ import path from "node:path";
 export type EmailMessageKind =
   | "email_verification"
   | "password_reset"
-  | "password_changed";
+  | "password_changed"
+  | "organization_invitation";
 
 export type EmailTransportMode = "none" | "test-capture" | "resend" | "ses" | "smtp";
 

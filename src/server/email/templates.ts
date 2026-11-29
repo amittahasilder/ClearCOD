@@ -131,3 +131,51 @@ export function buildPasswordChangedNotification(params: {
     ].join(""),
   };
 }
+
+export function buildOrganizationInvitationEmail(params: {
+  readonly recipientEmail: string;
+  readonly inviterName: string;
+  readonly organizationName: string;
+  readonly roleLabel: string;
+  readonly from: string;
+  readonly invitationUrl: string;
+  readonly expiresInSeconds: number;
+}): EmailMessage {
+  const hours = Math.max(1, Math.round(params.expiresInSeconds / 3600));
+  const expiryLabel = hours === 1 ? "1 hour" : `${hours} hours`;
+  const safeInviter = escapeHtml(params.inviterName || "A workspace owner");
+  const safeOrg = escapeHtml(params.organizationName);
+  const safeRole = escapeHtml(params.roleLabel);
+  const safeUrl = escapeHtml(params.invitationUrl);
+
+  return {
+    kind: "organization_invitation",
+    to: params.recipientEmail,
+    from: params.from,
+    subject: `You are invited to join ${params.organizationName} on ClearCOD`,
+    text: [
+      "Hello,",
+      "",
+      `${params.inviterName || "A workspace owner"} invited you to join "${params.organizationName}" on ClearCOD with the ${params.roleLabel} role.`,
+      "",
+      `Single-use invitation link (valid for ${expiryLabel}):`,
+      params.invitationUrl,
+      "",
+      "You must sign in with a verified ClearCOD account matching this exact email address to accept.",
+      "If you did not expect this invitation, you can safely ignore this email.",
+    ].join("\n"),
+    html: [
+      `<div style="font-family:system-ui,-apple-system,sans-serif;color:#0B1B34;max-width:560px;margin:0 auto;padding:24px;">`,
+      `<p style="font-size:12px;font-weight:600;letter-spacing:0.08em;text-transform:uppercase;color:#1D4ED8;margin:0 0 8px;">ClearCOD Workspace Invitation</p>`,
+      `<h1 style="font-size:20px;margin:0 0 12px;">Join ${safeOrg}</h1>`,
+      `<p style="font-size:14px;line-height:1.6;color:#334155;">${safeInviter} invited you to join <strong>${safeOrg}</strong> on ClearCOD as <strong>${safeRole}</strong>.</p>`,
+      `<p style="margin:24px 0;"><a href="${safeUrl}" style="display:inline-block;background:#1D4ED8;color:#ffffff;text-decoration:none;font-weight:600;font-size:14px;padding:10px 18px;border-radius:8px;">Review &amp; Accept Invitation</a></p>`,
+      `<p style="font-size:12px;line-height:1.5;color:#64748B;">This single-use invitation expires in ${escapeHtml(expiryLabel)}. You must sign in with a verified account matching this invited email address.</p>`,
+      `</div>`,
+    ].join(""),
+    metadata: {
+      actionUrl: params.invitationUrl,
+      expiresInSeconds: params.expiresInSeconds,
+    },
+  };
+}

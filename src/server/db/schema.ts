@@ -729,3 +729,79 @@ export const auditLogs = pgTable(
     ),
   ],
 );
+
+// ---------------------------------------------------------------------------
+// 13. organization_invitations (Single-Use Hashed-Token Invitations, FORCE RLS)
+// ---------------------------------------------------------------------------
+export const organizationInvitations = pgTable(
+  "organization_invitations",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "restrict" }),
+    invitedEmail: text("invited_email").notNull(),
+    role: text("role").notNull(),
+    invitedByUserId: uuid("invited_by_user_id").notNull(),
+    tokenHash: text("token_hash").notNull(),
+    status: text("status").notNull().default("PENDING"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    acceptedByUserId: uuid("accepted_by_user_id").references(() => users.id, {
+      onDelete: "restrict",
+    }),
+    acceptedAt: timestamp("accepted_at", { withTimezone: true }),
+    revokedByUserId: uuid("revoked_by_user_id").references(() => users.id, {
+      onDelete: "restrict",
+    }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.organizationId, table.invitedByUserId],
+      foreignColumns: [
+        organizationMemberships.organizationId,
+        organizationMemberships.userId,
+      ],
+      name: "organization_invitations_org_inviter_fk",
+    }).onDelete("restrict"),
+    unique("organization_invitations_token_hash_uq").on(table.tokenHash),
+    uniqueIndex("organization_invitations_org_email_pending_uidx")
+      .on(table.organizationId, sql`lower(${table.invitedEmail})`)
+      .where(sql`${table.status} = 'PENDING'`),
+    index("organization_invitations_org_status_idx").on(
+      table.organizationId,
+      table.status,
+      table.createdAt,
+    ),
+    check(
+      "organization_invitations_role_non_owner_chk",
+      sql`${table.role} IN ('ADMIN', 'FINANCE', 'OPERATIONS', 'VIEWER')`,
+    ),
+    check(
+      "organization_invitations_status_chk",
+      sql`${table.status} IN ('PENDING', 'ACCEPTED', 'REVOKED', 'EXPIRED')`,
+    ),
+    check(
+      "organization_invitations_email_length_chk",
+      sql`length(trim(${table.invitedEmail})) > 3`,
+    ),
+    check(
+      "organization_invitations_token_hash_len_chk",
+      sql`length(${table.tokenHash}) = 64`,
+    ),
+    check(
+      "organization_invitations_accepted_chk",
+      sql`(${table.status} = 'ACCEPTED' AND ${table.acceptedAt} IS NOT NULL AND ${table.acceptedByUserId} IS NOT NULL) OR (${table.status} <> 'ACCEPTED' AND ${table.acceptedAt} IS NULL AND ${table.acceptedByUserId} IS NULL)`,
+    ),
+    check(
+      "organization_invitations_revoked_chk",
+      sql`(${table.status} = 'REVOKED' AND ${table.revokedAt} IS NOT NULL) OR (${table.status} <> 'REVOKED' AND ${table.revokedAt} IS NULL)`,
+    ),
+  ],
+);

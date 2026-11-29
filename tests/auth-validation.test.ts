@@ -16,6 +16,10 @@ import {
   hasAuthorizedRole,
   validateOnboardingInput,
 } from "../src/lib/organizations/validation.ts";
+import {
+  isAssignableNonOwnerRole,
+  roleHasPermission,
+} from "../src/lib/rbac/permissions.ts";
 import { validateSameOriginRequest } from "../src/server/auth/origin-guard.ts";
 import { betterAuthDrizzleSchema } from "../src/server/db/auth-schema.ts";
 import { createEmailDeliveryService } from "../src/server/email/delivery.ts";
@@ -371,5 +375,77 @@ test("validates organization onboarding inputs, slug generation, RBAC helpers, a
   assert.equal(/EXECUTE\s+'/i.test(mig0005), false);
   assert.equal(/postgres(?:ql)?:\/\//i.test(mig0005), false);
 });
+
+test("enforces explicit deny-by-default RBAC permission matrix across all 5 roles and verifies migrations 0006/0007", () => {
+  // OWNER
+  assert.equal(roleHasPermission("OWNER", "team:read"), true);
+  assert.equal(roleHasPermission("OWNER", "team:invite"), true);
+  assert.equal(roleHasPermission("OWNER", "team:manage_invitations"), true);
+  assert.equal(roleHasPermission("OWNER", "team:manage_members"), true);
+  assert.equal(roleHasPermission("OWNER", "reports:financial:read"), true);
+
+  // ADMIN: can read team, CANNOT invite/manage members in Step 06D
+  assert.equal(roleHasPermission("ADMIN", "team:read"), true);
+  assert.equal(roleHasPermission("ADMIN", "team:invite"), false);
+  assert.equal(roleHasPermission("ADMIN", "team:manage_invitations"), false);
+  assert.equal(roleHasPermission("ADMIN", "team:manage_members"), false);
+  assert.equal(roleHasPermission("ADMIN", "settlements:write"), true);
+
+  // FINANCE: financial permissions reserved; NO team access, NO order writes
+  assert.equal(roleHasPermission("FINANCE", "team:read"), false);
+  assert.equal(roleHasPermission("FINANCE", "team:invite"), false);
+  assert.equal(roleHasPermission("FINANCE", "settlements:write"), true);
+  assert.equal(roleHasPermission("FINANCE", "receipts:write"), true);
+  assert.equal(roleHasPermission("FINANCE", "reports:financial:read"), true);
+  assert.equal(roleHasPermission("FINANCE", "orders:write"), false);
+
+  // OPERATIONS: orders/shipments reserved; NO financial mutations, NO financial reports, NO team access
+  assert.equal(roleHasPermission("OPERATIONS", "team:read"), false);
+  assert.equal(roleHasPermission("OPERATIONS", "orders:write"), true);
+  assert.equal(roleHasPermission("OPERATIONS", "shipments:write"), true);
+  assert.equal(roleHasPermission("OPERATIONS", "settlements:read"), false);
+  assert.equal(roleHasPermission("OPERATIONS", "settlements:write"), false);
+  assert.equal(roleHasPermission("OPERATIONS", "receipts:write"), false);
+  assert.equal(roleHasPermission("OPERATIONS", "reports:financial:read"), false);
+
+  // VIEWER: read-only permitted info & future financial reports; NO mutations, NO team access
+  assert.equal(roleHasPermission("VIEWER", "workspace:read"), true);
+  assert.equal(roleHasPermission("VIEWER", "reports:financial:read"), true);
+  assert.equal(roleHasPermission("VIEWER", "team:read"), false);
+  assert.equal(roleHasPermission("VIEWER", "orders:write"), false);
+  assert.equal(roleHasPermission("VIEWER", "settlements:write"), false);
+  assert.equal(roleHasPermission("VIEWER", "receipts:write"), false);
+
+  // Deny by default for null/undefined
+  assert.equal(roleHasPermission(null, "workspace:read"), false);
+  assert.equal(isAssignableNonOwnerRole("OWNER"), false);
+  assert.equal(isAssignableNonOwnerRole("FINANCE"), true);
+
+  const mig0006 = readFileSync(
+    "drizzle/migrations/0006_organization_invitations.sql",
+    "utf8",
+  );
+  const mig0007 = readFileSync(
+    "drizzle/migrations/0007_team_management_security.sql",
+    "utf8",
+  );
+
+  assert.match(mig0006, /CREATE TABLE "organization_invitations"/i);
+  assert.match(
+    mig0006,
+    /CHECK \("organization_invitations"\."role" IN \('ADMIN', 'FINANCE', 'OPERATIONS', 'VIEWER'\)\)/i,
+  );
+  assert.match(mig0006, /UNIQUE\("token_hash"\)/i);
+  assert.equal(/ON DELETE cascade/i.test(mig0006), false);
+
+  assert.match(mig0007, /ALTER TABLE public\.organization_invitations FORCE ROW LEVEL SECURITY/i);
+  assert.match(mig0007, /SECURITY DEFINER/i);
+  assert.match(mig0007, /SET search_path = pg_catalog, pg_temp/i);
+  assert.match(mig0007, /pg_advisory_xact_lock/i);
+  assert.match(mig0007, /REVOKE ALL ON FUNCTION public\.manage_organization_member/i);
+  assert.equal(/EXECUTE\s+'/i.test(mig0007), false);
+  assert.equal(/postgres(?:ql)?:\/\//i.test(mig0006 + mig0007), false);
+});
+
 
 

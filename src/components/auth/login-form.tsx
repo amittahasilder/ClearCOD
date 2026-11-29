@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useState, type FormEvent } from "react";
 
 import { authClient } from "@/lib/auth/client";
@@ -17,6 +17,8 @@ interface LoginFormProps {
 
 export function LoginForm({ nextPath }: LoginFormProps) {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const effectiveNextPath = nextPath ?? searchParams.get("next");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -67,7 +69,10 @@ export function LoginForm({ nextPath }: LoginFormProps) {
         return;
       }
 
-      const safeDestination = sanitizeInternalRedirect(nextPath, "/account");
+      const safeDestination = sanitizeInternalRedirect(
+        effectiveNextPath,
+        "/account",
+      );
       router.push(safeDestination);
       router.refresh();
     } catch {

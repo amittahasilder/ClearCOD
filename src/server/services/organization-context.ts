@@ -14,6 +14,11 @@ import {
   type OnboardingFieldErrors,
   type OrganizationRole,
 } from "@/lib/organizations/validation";
+import {
+  ACTIVE_ORG_COOKIE_NAME,
+  roleHasPermission,
+  type Permission,
+} from "@/lib/rbac/permissions";
 import { getAppDbPool } from "@/server/db/app-db";
 import {
   getAuthenticatedDomainIdentity,
@@ -23,18 +28,17 @@ import {
 } from "@/server/services/user-identity";
 
 /**
- * Server-Side Organization Onboarding, Membership Authorization & Tenant Context Service
+ * Server-Side Organization Onboarding, Multi-Workspace Selection,
+ * Centralized RBAC Authorization & Tenant Context Service.
  *
  * Security Boundary Note:
- * - The PostgreSQL SECURITY DEFINER functions owned by `clearcod_org_onboarding_definer`
- *   (`list_authenticated_user_organizations`, `verify_authenticated_user_org_membership`,
- *   `create_initial_organization_for_user`) trust their authorized server caller
- *   (`clearcod_app`) and are NOT independently an authentication mechanism.
- * - Every public function in this module MUST first verify a live Better Auth session
- *   and mapped domain identity on the server, derive `authUserId` exclusively from
- *   that verified session, validate active membership before binding transaction-local
- *   `app.current_org_id`, and NEVER trust client-supplied user IDs, organization IDs,
- *   or roles.
+ * - PostgreSQL SECURITY DEFINER functions owned by `clearcod_org_onboarding_definer`
+ *   trust their authorized server caller (`clearcod_app`) and are NOT independently
+ *   an authentication mechanism.
+ * - Every function here MUST first verify a live Better Auth session (`cookieCache: false`)
+ *   and mapped domain identity, verify active membership against PostgreSQL on EVERY
+ *   request, never silently pick an arbitrary org when multiple active workspaces exist,
+ *   and bind transaction-local `app.current_org_id` ONLY after membership verification.
  */
 
 export type OrganizationErrorCode =
@@ -42,9 +46,11 @@ export type OrganizationErrorCode =
   | "EMAIL_NOT_VERIFIED"
   | "DOMAIN_IDENTITY_REQUIRED"
   | "WORKSPACE_REQUIRED"
+  | "WORKSPACE_SELECTION_REQUIRED"
   | "ALREADY_HAS_WORKSPACE"
   | "CONFLICTING_MEMBERSHIP"
   | "FORBIDDEN_ORGANIZATION"
+  | "INSUFFICIENT_PERMISSION"
   | "INVALID_INPUT"
   | "ORGANIZATION_SERVICE_ERROR";
 
@@ -52,18 +58,23 @@ export class OrganizationServiceError extends Error {
   readonly code: OrganizationErrorCode;
   readonly statusCode: number;
   readonly fieldErrors?: OnboardingFieldErrors;
+  readonly availableWorkspaces?: readonly UserOrganizationMembershipSummary[];
 
   constructor(
     code: OrganizationErrorCode,
     statusCode: number,
     message: string,
-    fieldErrors?: OnboardingFieldErrors,
+    options?: {
+      readonly fieldErrors?: OnboardingFieldErrors;
+      readonly availableWorkspaces?: readonly UserOrganizationMembershipSummary[];
+    },
   ) {
     super(message);
     this.name = "OrganizationServiceError";
     this.code = code;
     this.statusCode = statusCode;
-    this.fieldErrors = fieldErrors;
+    this.fieldErrors = options?.fieldErrors;
+    this.availableWorkspaces = options?.availableWorkspaces;
   }
 }
 
@@ -95,6 +106,7 @@ export interface AuthorizedWorkspaceContext {
   readonly identity: DomainUserIdentity;
   readonly organization: AuthorizedOrganization;
   readonly membership: AuthorizedMembership;
+  readonly activeWorkspaces: readonly UserOrganizationMembershipSummary[];
 }
 
 interface ListOrgRow {
@@ -140,6 +152,23 @@ function toIsoString(value: Date | string): string {
   return Number.isNaN(date.getTime())
     ? new Date(0).toISOString()
     : date.toISOString();
+}
+
+export function readSelectedOrgCookieHint(
+  requestHeaders: Headers,
+): string | null {
+  const cookieHeader = requestHeaders.get("cookie") ?? "";
+  if (!cookieHeader) return null;
+  for (const part of cookieHeader.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx <= 0) continue;
+    const name = part.slice(0, idx).trim();
+    if (name === ACTIVE_ORG_COOKIE_NAME) {
+      const val = decodeURIComponent(part.slice(idx + 1).trim());
+      return isValidUuid(val) ? val : null;
+    }
+  }
+  return null;
 }
 
 function rethrowIdentityError(error: unknown): never {
@@ -215,7 +244,8 @@ export async function listAuthorizedOrganizations(
   readonly allMemberships: readonly UserOrganizationMembershipSummary[];
   readonly activeWorkspaces: readonly UserOrganizationMembershipSummary[];
 }> {
-  const { session, identity } = await requireVerifiedMappedIdentity(requestHeaders);
+  const { session, identity } =
+    await requireVerifiedMappedIdentity(requestHeaders);
   const pool = getAppDbPool();
 
   try {
@@ -286,13 +316,15 @@ export async function listAuthorizedOrganizations(
 
 /**
  * Verifies live session, verified email, mapped domain identity, active
- * organization membership, and optional RBAC role allowlist on every protected request.
+ * organization membership, multi-workspace selection (never arbitrarily choosing
+ * when multiple active orgs exist), and optional RBAC permission/role checks.
  */
 export async function requireActiveOrganizationContext(
   requestHeaders: Headers,
   options?: {
     readonly organizationId?: string | null;
     readonly allowedRoles?: readonly OrganizationRole[];
+    readonly requiredPermission?: Permission;
   },
 ): Promise<AuthorizedWorkspaceContext> {
   const { session, identity, allMemberships, activeWorkspaces } =
@@ -325,7 +357,27 @@ export async function requireActiveOrganizationContext(
         "Set up your business workspace before accessing the dashboard.",
       );
     }
-    targetOrgId = activeWorkspaces[0]!.organization.id;
+
+    if (activeWorkspaces.length === 1) {
+      targetOrgId = activeWorkspaces[0]!.organization.id;
+    } else {
+      // Multiple active workspaces: validate explicit cookie hint against live memberships.
+      // NEVER silently pick an arbitrary organization when unset or invalid.
+      const cookieHint = readSelectedOrgCookieHint(requestHeaders);
+      const matchingCookieOrg = cookieHint
+        ? activeWorkspaces.find((w) => w.organization.id === cookieHint)
+        : undefined;
+
+      if (!matchingCookieOrg) {
+        throw new OrganizationServiceError(
+          "WORKSPACE_SELECTION_REQUIRED",
+          409,
+          "Select an active business workspace to continue.",
+          { availableWorkspaces: activeWorkspaces },
+        );
+      }
+      targetOrgId = matchingCookieOrg.organization.id;
+    }
   }
 
   // Re-verify active membership strictly server-side in PostgreSQL
@@ -363,9 +415,20 @@ export async function requireActiveOrganizationContext(
     !hasAuthorizedRole(verified.membership_role, options.allowedRoles)
   ) {
     throw new OrganizationServiceError(
-      "FORBIDDEN_ORGANIZATION",
+      "INSUFFICIENT_PERMISSION",
       403,
       "Your workspace role does not permit this action.",
+    );
+  }
+
+  if (
+    options?.requiredPermission &&
+    !roleHasPermission(verified.membership_role, options.requiredPermission)
+  ) {
+    throw new OrganizationServiceError(
+      "INSUFFICIENT_PERMISSION",
+      403,
+      "Your workspace role does not have permission for this action.",
     );
   }
 
@@ -387,20 +450,37 @@ export async function requireActiveOrganizationContext(
       role: verified.membership_role,
       status: verified.membership_status,
     },
+    activeWorkspaces,
   };
+}
+
+/**
+ * Centralized server-only RBAC authorization helper enforcing explicit
+ * deny-by-default permissions on every protected workspace request.
+ */
+export async function requireOrganizationPermission(
+  requestHeaders: Headers,
+  permission: Permission,
+  options?: { readonly organizationId?: string | null },
+): Promise<AuthorizedWorkspaceContext> {
+  return requireActiveOrganizationContext(requestHeaders, {
+    organizationId: options?.organizationId,
+    requiredPermission: permission,
+  });
 }
 
 /**
  * Runs tenant-scoped queries inside a single PostgreSQL transaction on one
  * checked-out `clearcod_app` connection AFTER verifying active organization
- * membership, binding `app.current_org_id` via parameterized transaction-local
- * `set_config(..., true)` so context never leaks across pooled connections.
+ * membership and RBAC permissions, binding `app.current_org_id` via
+ * parameterized transaction-local `set_config(..., true)`.
  */
 export async function withAuthorizedTenantTransaction<T>(
   requestHeaders: Headers,
   options: {
     readonly organizationId?: string | null;
     readonly allowedRoles?: readonly OrganizationRole[];
+    readonly requiredPermission?: Permission;
   },
   work: (
     ctx: AuthorizedWorkspaceContext & { readonly client: PoolClient },
@@ -439,11 +519,6 @@ export async function withAuthorizedTenantTransaction<T>(
  * Atomically creates the verified, mapped user's initial business workspace,
  * ACTIVE OWNER membership, and append-only `ORGANIZATION_CREATED` audit log
  * within a single PostgreSQL transaction.
- *
- * - Supports one initial self-service workspace per user in Step 06C.
- * - Serialized per user via `pg_advisory_xact_lock` inside PostgreSQL.
- * - Never trusts client-supplied role, userId, authUserId, or organizationId.
- * - Never joins existing businesses by matching names.
  */
 export async function createInitialOrganization(
   requestHeaders: Headers,
@@ -467,7 +542,7 @@ export async function createInitialOrganization(
       "INVALID_INPUT",
       400,
       "Please correct the highlighted workspace details and try again.",
-      validation.fieldErrors,
+      { fieldErrors: validation.fieldErrors },
     );
   }
 
