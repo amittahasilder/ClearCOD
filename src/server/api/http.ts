@@ -6,6 +6,7 @@ import { ImportPreviewServiceError } from "@/server/services/import-preview";
 import { OrganizationServiceError } from "@/server/services/organization-context";
 import { OrderServiceError } from "@/server/services/orders";
 import { ReceiptAllocationError } from "@/server/services/receipt-allocation";
+import { ReconciliationPreviewServiceError } from "@/server/services/reconciliation-preview";
 import { ShipmentServiceError } from "@/server/services/shipments";
 import { ApiRateLimitError } from "@/server/api/rate-limit";
 import { ApiValidationError } from "@/server/api/validation";
@@ -211,6 +212,15 @@ export function mapApiException(
       status: error.statusCode,
       requestId,
       details: error.details,
+    });
+  }
+
+  if (error instanceof ReconciliationPreviewServiceError) {
+    return apiError({
+      code: error.code,
+      message: error.message,
+      status: error.statusCode,
+      requestId,
     });
   }
 

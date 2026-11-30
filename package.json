@@ -20,6 +20,8 @@
     "test:shipments": "node --test tests/integration/shipments-couriers.integration.test.ts",
     "test:import-preview": "node --test tests/integration/import-preview.integration.test.ts",
     "test:import-commit": "node --test tests/integration/import-commit.integration.test.ts",
+    "test:reconciliation": "node --test tests/reconciliation-engine.test.ts",
+    "test:reconciliation-api": "node --test tests/integration/reconciliation-api.integration.test.ts",
     "test:csv": "node --test tests/csv-import-parser.test.ts",
     "db:check": "node scripts/db-check.ts",
     "db:verify-role": "node scripts/db-verify-app-role.ts"

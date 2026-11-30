@@ -102,12 +102,20 @@ export function ImportHistoryDetailPanel({
         >
           ← Back to Import History
         </Link>
-        <Link
-          href="/dashboard/import"
-          className="inline-flex items-center rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-[#0B1B34] hover:bg-slate-50"
-        >
-          + New CSV Import
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href={`/dashboard/reconciliation?importId=${importRecord.id}`}
+            className="inline-flex items-center rounded-lg bg-[#1D4ED8] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1E40AF]"
+          >
+            Preview Reconciliation
+          </Link>
+          <Link
+            href="/dashboard/import"
+            className="inline-flex items-center rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-[#0B1B34] hover:bg-slate-50"
+          >
+            + New CSV Import
+          </Link>
+        </div>
       </div>
 
       {/* Mandatory Source Evidence Banner */}

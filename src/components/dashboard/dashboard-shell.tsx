@@ -26,6 +26,7 @@ interface DashboardShellProps {
     | "orders"
     | "shipments"
     | "couriers"
+    | "reconciliation"
     | "import"
     | "team";
   readonly activeWorkspaces?: readonly WorkspaceOption[];
@@ -64,6 +65,7 @@ function buildNavItems(role: OrganizationRole): readonly NavItem[] {
   const canReadShipments = roleHasPermission(role, "shipments:read");
   const canReadCouriers = roleHasPermission(role, "couriers:read");
   const canPreviewImports = roleHasPermission(role, "imports:preview");
+  const canReadReconciliation = roleHasPermission(role, "reconciliation:read");
   return [
     { id: "overview", label: "Overview", href: "/dashboard", available: true },
     canReadOrders
@@ -75,6 +77,19 @@ function buildNavItems(role: OrganizationRole): readonly NavItem[] {
     canReadCouriers
       ? { id: "couriers", label: "Couriers", href: "/dashboard/couriers", available: true }
       : { id: "couriers", label: "Couriers", available: false, badge: "Restricted" },
+    canReadReconciliation
+      ? {
+          id: "reconciliation",
+          label: "Reconciliation",
+          href: "/dashboard/reconciliation",
+          available: true,
+        }
+      : {
+          id: "reconciliation",
+          label: "Reconciliation",
+          available: false,
+          badge: "Restricted",
+        },
     { id: "settlements", label: "Settlements", available: false, badge: "Soon" },
     { id: "receipts", label: "Receipts", available: false, badge: "Soon" },
     canPreviewImports
@@ -99,6 +114,7 @@ function NavList({
     | "orders"
     | "shipments"
     | "couriers"
+    | "reconciliation"
     | "import"
     | "team";
   readonly onNavigate?: () => void;

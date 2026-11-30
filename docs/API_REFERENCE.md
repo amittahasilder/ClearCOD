@@ -236,3 +236,30 @@ Every response sets:
 - **Permission:** `imports:history:read` (`OWNER`, `ADMIN`, `FINANCE` ONLY)
 - **Query Params:** `page`, `limit`, `status` (`DISPATCHED|DELIVERED|PARTIAL_DELIVERED|RETURNED|CANCELLED`), `search` (consignment ref or statement ref), `sortBy` (`sourceRowNumber|consignmentRef|settlementDate|netSettlementPoisha`), `sortDir`.
 - **Response:** `200 OK` `{ ok: true, requestId, data: { importRecordId, rows, pagination } }` with exact integer poisha strings + formatted BDT (preserving `null` vs `"0"` and negative nets), or `404 IMPORT_NOT_FOUND` for cross-tenant IDs.
+
+---
+
+## 5. Independent COD Reconciliation Preview Endpoint (Step 09A)
+
+### `GET /api/reconciliation/preview`
+- **Permission:** `reconciliation:read` (`OWNER`, `ADMIN`, `FINANCE` ONLY; `403 FORBIDDEN` for `OPERATIONS` and `VIEWER`)
+- **Database Write Guarantee:** **Strictly Read-Only.** Executes a single parameterized `SELECT` under `FORCE RLS` (`clearcod_app`). Creates or modifies **zero** rows in any table (`recordsPersistedCount: 0`, `readOnlyPreview: true`).
+- **Required Protection:**
+  - Authenticated verified session + active tenant membership + `reconciliation:read` RBAC check
+  - Synthetic rule provider policy (fail-closed): always blocked when `NODE_ENV=production` (`403 SYNTHETIC_IMPORT_DISABLED_IN_PRODUCTION`), requires `CLEARCOD_ALLOW_SYNTHETIC_CSV_IMPORT=true` (`403 SYNTHETIC_IMPORT_NOT_ENABLED`), and requires the active tenant UUID on the server-side allowlist (`403 WORKSPACE_NOT_APPROVED_FOR_SYNTHETIC_IMPORT`)
+  - Per-user per-workspace rate limit: `60` preview requests per `60` seconds (`429 RATE_LIMIT_EXCEEDED` + `Retry-After`)
+  - Unsupported HTTP methods (`POST`, `PUT`, `PATCH`, `DELETE`) return `405 METHOD_NOT_ALLOWED` with `Allow: GET`
+  - Response headers: `Cache-Control: private, no-store`, `Vary: Cookie`, `X-Request-Id`
+- **Query Params:**
+  - `importId` (required UUID of a committed `PROCESSED` import in the active tenant; unknown or cross-tenant UUID returns `404 IMPORT_NOT_FOUND`)
+  - `classification` (optional: `MATCHED_AMOUNT | POSITIVE_VARIANCE | NEGATIVE_VARIANCE | EXPECTED_AMOUNT_UNAVAILABLE | REPORTED_AMOUNT_UNAVAILABLE | REVIEW_REQUIRED`)
+  - `search` (optional substring match on consignment ref, statement ref, or order ref)
+  - `sortBy` (`sourceRowNumber | consignmentRef | expectedNetPoisha | reportedNetPoisha | signedVariancePoisha | classification`, default `sourceRowNumber`)
+  - `sortDir` (`asc | desc`, default `asc`)
+  - `page`, `limit` (`<= 100`, default `25`)
+- **Response (`200 OK`):**
+  - Returns `{ ok: true, requestId, data: { preview } }` including:
+    - `readOnlyPreview: true`, `recordsPersistedCount: 0`, `syntheticTestNotice`, `varianceInterpretationNotice`, `paymentSeparationNotice`
+    - `ruleProvider`: `{ providerId: "SYNTHETIC_FEE_RULES_V1", ruleSetVersion: "1.0.0", isSynthetic: true, formulaExpression }`
+    - `importRecord` metadata & `summary`: `totalRows`, `classificationCounts`, `isComplete`, `completeTotals` (strictly `null` whenever any row is incomplete or requires review), and labeled `partialSubtotals`
+    - `rows[]`: separate `independentExpected` and `courierReported` integer-poisha + formatted-BDT structures, exact `signedVariancePoisha`/`signedVarianceBdt`, `ruleProvenance`, `issues[]`, and `pagination`.

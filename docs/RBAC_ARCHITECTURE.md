@@ -1,8 +1,8 @@
 # ClearCOD — Role-Based Access Control (RBAC) Architecture
 
-**Milestones:** Step 06D (Team & RBAC), Step 07B (Core Business APIs & Receipt Allocation), Step 07C (Orders Management), Step 07D (Couriers & Shipments Management), Step 08B.1–08B.2 (CSV Import Preview, Atomic Commit & Import History)  
+**Milestones:** Step 06D (Team & RBAC), Step 07B (Core Business APIs & Receipt Allocation), Step 07C (Orders Management), Step 07D (Couriers & Shipments Management), Step 08B.1–08B.2 (CSV Import Preview, Atomic Commit & Import History), Step 09A (Independent COD Reconciliation Engine)  
 **Target Environment:** Isolated Development Branch (`dev-migration-test`, Neon PostgreSQL 18.7)  
-**Source of Truth:** `src/lib/rbac/permissions.ts`, `src/server/services/organization-context.ts`, `src/server/services/team-management.ts`, `src/server/services/orders.ts`, `src/server/services/couriers.ts`, `src/server/services/shipments.ts`, `src/server/services/import-preview.ts`, `src/server/services/import-commit.ts`, `src/server/services/import-history.ts`, `drizzle/migrations/0007_team_management_security.sql`, `0011_permission_sync_hardening.sql`, `0014_orders_write_gateway_security.sql`, `0016_logistics_write_gateway_security.sql`, `0018_import_write_gateway_security.sql`
+**Source of Truth:** `src/lib/rbac/permissions.ts`, `src/server/services/organization-context.ts`, `src/server/services/team-management.ts`, `src/server/services/orders.ts`, `src/server/services/couriers.ts`, `src/server/services/shipments.ts`, `src/server/services/import-preview.ts`, `src/server/services/import-commit.ts`, `src/server/services/import-history.ts`, `src/server/services/reconciliation-preview.ts`, `drizzle/migrations/0007_team_management_security.sql`, `0011_permission_sync_hardening.sql`, `0014_orders_write_gateway_security.sql`, `0016_logistics_write_gateway_security.sql`, `0018_import_write_gateway_security.sql`
 
 ---
 
@@ -21,7 +21,7 @@ ClearCOD uses a **deny-by-default, server-enforced, tenant-scoped RBAC model** b
 
 ClearCOD defines five organization roles (`OWNER`, `ADMIN`, `FINANCE`, `OPERATIONS`, `VIEWER`).
 
-### 2.1 Currently Enforced Permissions (Steps 06D–08B.2)
+### 2.1 Currently Enforced Permissions (Steps 06D–09A)
 
 These permissions are actively enforced today across server pages, API route handlers, and PostgreSQL `SECURITY DEFINER` routines:
 
@@ -44,6 +44,7 @@ These permissions are actively enforced today across server pages, API route han
 | `imports:preview` | Allow | Allow | Allow | Deny | Deny | `/dashboard/import`, `POST /api/imports/preview` (read-only CSV validation & signed confirmation token issuance) |
 | `imports:commit` | Allow | Allow | Allow | Deny | Deny | `POST /api/imports/commit`, `app_commit_csv_import()` (`clearcod_import_definer`, atomic source record commit) |
 | `imports:history:read` | Allow | Allow | Allow | Deny | Deny | `/dashboard/import/history`, `/dashboard/import/history/[id]`, `GET /api/imports`, `GET /api/imports/[id]`, `GET /api/imports/[id]/rows` |
+| `reconciliation:read` | Allow | Allow | Allow | Deny | Deny | `/dashboard/reconciliation`, `GET /api/reconciliation/preview` (strictly read-only independent COD reconciliation preview; zero DB writes) |
 | `reports:financial:read` | Allow | Allow | Allow | Deny | Allow | `GET /api/dashboard/summary` financial block & live `/dashboard` financial KPIs |
 
 ### 2.2 Future Reserved Permissions (Upcoming Milestones)
