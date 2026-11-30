@@ -1,0 +1,4 @@
+statement_ref,consignment_ref,merchant_account_ref,reported_status,status_date,settlement_date,period_start,period_end,gross_cod_bdt,delivery_fee_bdt,return_fee_bdt,other_fee_bdt,adjustment_bdt,net_settlement_bdt,currency,courier_note
+SYNTH-STMT-2026-11A,00012345,SYNTH-M01,DELIVERED,2026-11-24,2026-11-28,2026-11-20,2026-11-27,1500.00,80.00,0.00,0.00,,1420.00,BDT,"Delivered to reception, signed ""OK"""
+SYNTH-STMT-2026-11A,00012346,SYNTH-M01,PARTIAL_DELIVERED,2026-11-25,2026-11-28,2026-11-20,2026-11-27,950.50,80.00,0.00,10.00,-15.50,845.00,BDT,"Partial delivery, 1 item returned"
+SYNTH-STMT-2026-11A,00012347,SYNTH-M01,RETURNED,2026-11-26,2026-11-28,2026-11-20,2026-11-27,0.00,0.00,60.00,,,-60.00,BDT,"Customer unavailable, parcel returned"
