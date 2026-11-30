@@ -1140,3 +1140,273 @@ export const importSourceRows = pgTable(
     ),
   ],
 );
+
+// ---------------------------------------------------------------------------
+// 15. reconciliation_runs (Persistent Reconciliation Snapshots, FORCE RLS)
+// ---------------------------------------------------------------------------
+export const reconciliationRuns = pgTable(
+  "reconciliation_runs",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "restrict" }),
+    importRecordId: uuid("import_record_id").notNull(),
+    courierId: uuid("courier_id").notNull(),
+    createdByUserId: uuid("created_by_user_id").notNull(),
+    runNumber: integer("run_number").notNull(),
+    status: text("status").notNull().default("ACTIVE"),
+    supersededByRunId: uuid("superseded_by_run_id"),
+    supersededAt: timestamp("superseded_at", { withTimezone: true }),
+    isSyntheticTest: boolean("is_synthetic_test").notNull().default(true),
+    eligibleForRealSettlement: boolean("eligible_for_real_settlement")
+      .notNull()
+      .default(false),
+    adapterId: text("adapter_id").notNull(),
+    adapterVersion: text("adapter_version").notNull(),
+    ruleProviderId: text("rule_provider_id").notNull(),
+    ruleVersion: text("rule_version").notNull(),
+    courierRowVersion: integer("courier_row_version").notNull(),
+    inputFingerprint: char("input_fingerprint", { length: 64 }).notNull(),
+    currencyCode: char("currency_code", { length: 3 }).notNull().default("BDT"),
+    totalSourceRows: integer("total_source_rows").notNull(),
+    uniqueBusinessEventRows: integer("unique_business_event_rows").notNull(),
+    duplicateSkippedCount: integer("duplicate_skipped_count").notNull(),
+    matchedAmountCount: integer("matched_amount_count").notNull(),
+    positiveVarianceCount: integer("positive_variance_count").notNull(),
+    negativeVarianceCount: integer("negative_variance_count").notNull(),
+    expectedUnavailableCount: integer("expected_unavailable_count").notNull(),
+    reportedUnavailableCount: integer("reported_unavailable_count").notNull(),
+    reviewRequiredCount: integer("review_required_count").notNull(),
+    missingInputCount: integer("missing_input_count").notNull(),
+    reconciledRowsCount: integer("reconciled_rows_count").notNull(),
+    discrepancyCaseCount: integer("discrepancy_case_count").notNull(),
+    isComplete: boolean("is_complete").notNull(),
+    completeExpectedNetPoisha: bigint("complete_expected_net_poisha", {
+      mode: "bigint",
+    }),
+    completeReportedNetPoisha: bigint("complete_reported_net_poisha", {
+      mode: "bigint",
+    }),
+    completeSignedVariancePoisha: bigint("complete_signed_variance_poisha", {
+      mode: "bigint",
+    }),
+    partialIncludedRowsCount: integer("partial_included_rows_count").notNull(),
+    partialExcludedRowsCount: integer("partial_excluded_rows_count").notNull(),
+    partialExpectedNetPoisha: bigint("partial_expected_net_poisha", {
+      mode: "bigint",
+    }),
+    partialReportedNetPoisha: bigint("partial_reported_net_poisha", {
+      mode: "bigint",
+    }),
+    partialSignedVariancePoisha: bigint("partial_signed_variance_poisha", {
+      mode: "bigint",
+    }),
+    idempotencyKey: text("idempotency_key").notNull(),
+    idempotencyActorUserId: uuid("idempotency_actor_user_id").notNull(),
+    idempotencyPayloadHash: char("idempotency_payload_hash", {
+      length: 64,
+    }).notNull(),
+    idempotencyResponse: jsonb("idempotency_response").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    unique("reconciliation_runs_org_id_uq").on(table.organizationId, table.id),
+    unique("reconciliation_runs_org_import_run_num_uq").on(
+      table.organizationId,
+      table.importRecordId,
+      table.runNumber,
+    ),
+    unique("reconciliation_runs_org_import_fingerprint_uq").on(
+      table.organizationId,
+      table.importRecordId,
+      table.inputFingerprint,
+    ),
+    unique("reconciliation_runs_org_idemp_uq").on(
+      table.organizationId,
+      table.idempotencyKey,
+    ),
+    uniqueIndex("reconciliation_runs_one_active_per_import_uidx")
+      .on(table.organizationId, table.importRecordId)
+      .where(sql`${table.status} = 'ACTIVE'`),
+  ],
+);
+
+// ---------------------------------------------------------------------------
+// 16. reconciliation_result_rows (Immutable Evidence Rows, FORCE RLS)
+// ---------------------------------------------------------------------------
+export const reconciliationResultRows = pgTable(
+  "reconciliation_result_rows",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "restrict" }),
+    reconciliationRunId: uuid("reconciliation_run_id").notNull(),
+    importRecordId: uuid("import_record_id").notNull(),
+    importSourceRowId: uuid("import_source_row_id").notNull(),
+    matchedShipmentId: uuid("matched_shipment_id"),
+    merchantOrderId: uuid("merchant_order_id"),
+    matchedShipmentRowVersion: integer("matched_shipment_row_version"),
+    merchantOrderRowVersion: integer("merchant_order_row_version"),
+    sourceRowNumber: integer("source_row_number").notNull(),
+    businessEventKey: char("business_event_key", { length: 64 }).notNull(),
+    statementRef: text("statement_ref").notNull(),
+    consignmentRef: text("consignment_ref").notNull(),
+    merchantShipmentStatus: text("merchant_shipment_status"),
+    merchantDataSource: text("merchant_data_source"),
+    merchantRouteZone: text("merchant_route_zone"),
+    courierReportedStatus: text("courier_reported_status").notNull(),
+    statusDate: date("status_date", { mode: "string" }).notNull(),
+    settlementDate: date("settlement_date", { mode: "string" }).notNull(),
+    currencyCode: char("currency_code", { length: 3 }).notNull().default("BDT"),
+    expectedCodPoisha: bigint("expected_cod_poisha", { mode: "bigint" }),
+    expectedDeliveryFeePoisha: bigint("expected_delivery_fee_poisha", {
+      mode: "bigint",
+    }),
+    expectedReturnFeePoisha: bigint("expected_return_fee_poisha", {
+      mode: "bigint",
+    }),
+    expectedOtherFeePoisha: bigint("expected_other_fee_poisha", {
+      mode: "bigint",
+    }),
+    authorizedAdjustmentPoisha: bigint("authorized_adjustment_poisha", {
+      mode: "bigint",
+    }),
+    expectedNetPoisha: bigint("expected_net_poisha", { mode: "bigint" }),
+    courierReportedGrossCodPoisha: bigint("courier_reported_gross_cod_poisha", {
+      mode: "bigint",
+    }),
+    courierReportedDeliveryFeePoisha: bigint(
+      "courier_reported_delivery_fee_poisha",
+      { mode: "bigint" },
+    ),
+    courierReportedReturnFeePoisha: bigint(
+      "courier_reported_return_fee_poisha",
+      { mode: "bigint" },
+    ),
+    courierReportedOtherFeePoisha: bigint(
+      "courier_reported_other_fee_poisha",
+      { mode: "bigint" },
+    ),
+    courierReportedAdjustmentPoisha: bigint(
+      "courier_reported_adjustment_poisha",
+      { mode: "bigint" },
+    ),
+    courierReportedNetSettlementPoisha: bigint(
+      "courier_reported_net_settlement_poisha",
+      { mode: "bigint" },
+    ),
+    signedVariancePoisha: bigint("signed_variance_poisha", { mode: "bigint" }),
+    classification: text("classification").notNull(),
+    reasonCode: text("reason_code").notNull(),
+    explanation: text("explanation").notNull(),
+    missingInputReasons: jsonb("missing_input_reasons").notNull(),
+    provenanceNotes: jsonb("provenance_notes").notNull(),
+    ruleProviderId: text("rule_provider_id").notNull(),
+    ruleVersion: text("rule_version").notNull(),
+    ruleCode: text("rule_code"),
+    isSyntheticTest: boolean("is_synthetic_test").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    unique("reconciliation_result_rows_org_id_uq").on(
+      table.organizationId,
+      table.id,
+    ),
+  ],
+);
+
+// ---------------------------------------------------------------------------
+// 17. discrepancy_cases (Review Workflow Cases, FORCE RLS)
+// ---------------------------------------------------------------------------
+export const discrepancyCases = pgTable(
+  "discrepancy_cases",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "restrict" }),
+    reconciliationRunId: uuid("reconciliation_run_id").notNull(),
+    reconciliationResultRowId: uuid("reconciliation_result_row_id").notNull(),
+    importRecordId: uuid("import_record_id").notNull(),
+    importSourceRowId: uuid("import_source_row_id").notNull(),
+    courierId: uuid("courier_id").notNull(),
+    matchedShipmentId: uuid("matched_shipment_id"),
+    businessEventKey: char("business_event_key", { length: 64 }).notNull(),
+    consignmentRef: text("consignment_ref").notNull(),
+    statementRef: text("statement_ref").notNull(),
+    classification: text("classification").notNull(),
+    detectedReasonCategory: text("detected_reason_category").notNull(),
+    reasonCategory: text("reason_category").notNull(),
+    expectedNetPoisha: bigint("expected_net_poisha", { mode: "bigint" }),
+    courierReportedNetPoisha: bigint("courier_reported_net_poisha", {
+      mode: "bigint",
+    }),
+    signedVariancePoisha: bigint("signed_variance_poisha", { mode: "bigint" }),
+    reviewStatus: text("review_status").notNull().default("OPEN"),
+    latestNote: text("latest_note"),
+    assignedReviewerUserId: uuid("assigned_reviewer_user_id"),
+    reviewedByUserId: uuid("reviewed_by_user_id"),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+    reopenedAt: timestamp("reopened_at", { withTimezone: true }),
+    isSuperseded: boolean("is_superseded").notNull().default(false),
+    supersededByCaseId: uuid("superseded_by_case_id"),
+    supersededAt: timestamp("superseded_at", { withTimezone: true }),
+    isSyntheticTest: boolean("is_synthetic_test").notNull().default(true),
+    eligibleForRealSettlement: boolean("eligible_for_real_settlement")
+      .notNull()
+      .default(false),
+    rowVersion: integer("row_version").notNull().default(1),
+    createdByUserId: uuid("created_by_user_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    unique("discrepancy_cases_org_id_uq").on(table.organizationId, table.id),
+    uniqueIndex("discrepancy_cases_one_active_per_event_uidx")
+      .on(table.organizationId, table.courierId, table.businessEventKey)
+      .where(sql`${table.isSuperseded} = false`),
+  ],
+);
+
+// ---------------------------------------------------------------------------
+// 18. discrepancy_review_events (Append-Only Review Timeline, FORCE RLS)
+// ---------------------------------------------------------------------------
+export const discrepancyReviewEvents = pgTable(
+  "discrepancy_review_events",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "restrict" }),
+    discrepancyCaseId: uuid("discrepancy_case_id").notNull(),
+    reconciliationRunId: uuid("reconciliation_run_id").notNull(),
+    actorUserId: uuid("actor_user_id").notNull(),
+    eventType: text("event_type").notNull(),
+    fromStatus: text("from_status"),
+    toStatus: text("to_status").notNull(),
+    fromReasonCategory: text("from_reason_category"),
+    toReasonCategory: text("to_reason_category").notNull(),
+    note: text("note"),
+    caseRowVersion: integer("case_row_version").notNull(),
+    requestId: text("request_id"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    unique("discrepancy_review_events_org_id_uq").on(
+      table.organizationId,
+      table.id,
+    ),
+  ],
+);

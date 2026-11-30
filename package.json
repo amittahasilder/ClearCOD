@@ -22,6 +22,7 @@
     "test:import-commit": "node --test tests/integration/import-commit.integration.test.ts",
     "test:reconciliation": "node --test tests/reconciliation-engine.test.ts",
     "test:reconciliation-api": "node --test tests/integration/reconciliation-api.integration.test.ts",
+    "test:discrepancies": "node --test tests/integration/discrepancies.integration.test.ts",
     "test:csv": "node --test tests/csv-import-parser.test.ts",
     "db:check": "node scripts/db-check.ts",
     "db:verify-role": "node scripts/db-verify-app-role.ts"

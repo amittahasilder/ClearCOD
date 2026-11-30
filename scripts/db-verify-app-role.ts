@@ -19,6 +19,10 @@ const ALL_APP_TABLES = [
   "settlement_items",
   "receipts",
   "receipt_allocations",
+  "reconciliation_runs",
+  "reconciliation_result_rows",
+  "discrepancy_cases",
+  "discrepancy_review_events",
   "audit_logs",
 ] as const;
 
@@ -224,6 +228,21 @@ async function main(): Promise<void> {
         client,
         "Cannot directly insert into import_source_rows (INSERT denied)",
         "INSERT INTO public.import_source_rows (organization_id, import_record_id, courier_id, matched_shipment_id, imported_by_user_id, adapter_id, adapter_version, source_row_number, statement_ref, consignment_ref, reported_status, status_date, settlement_date, courier_reported_gross_cod_poisha, courier_reported_delivery_fee_poisha, courier_reported_return_fee_poisha, courier_reported_net_settlement_poisha, business_event_key, normalized_payload_hash) VALUES (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 'SYNTHETIC_TEST_V1', '1.0.0', 2, 'S1', 'C1', 'DELIVERED', '2026-11-28', '2026-11-29', 1000, 60, 0, 940, repeat('a', 64), repeat('b', 64))",
+      ),
+      await runNegativeTest(
+        client,
+        "Cannot directly insert into reconciliation_runs (INSERT denied)",
+        "INSERT INTO public.reconciliation_runs (organization_id, import_record_id, courier_id, created_by_user_id, run_number, adapter_id, adapter_version, rule_provider_id, rule_version, courier_row_version, input_fingerprint, total_source_rows, unique_business_event_rows, duplicate_skipped_count, matched_amount_count, positive_variance_count, negative_variance_count, expected_unavailable_count, reported_unavailable_count, review_required_count, missing_input_count, reconciled_rows_count, discrepancy_case_count, is_complete, partial_included_rows_count, partial_excluded_rows_count, idempotency_key, idempotency_actor_user_id, idempotency_payload_hash, idempotency_response) VALUES (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 1, 'SYNTHETIC_TEST_V1', '1.0.0', 'SYNTHETIC_FEE_RULES_V1', '1.0.0', 1, repeat('a', 64), 1, 1, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, false, 1, 0, 'idemp-test-1', gen_random_uuid(), repeat('b', 64), '{}'::jsonb)",
+      ),
+      await runNegativeTest(
+        client,
+        "Cannot directly update discrepancy_cases (UPDATE denied)",
+        "UPDATE public.discrepancy_cases SET review_status = 'REVIEWED' WHERE false",
+      ),
+      await runNegativeTest(
+        client,
+        "Cannot directly insert into discrepancy_review_events (INSERT denied)",
+        "INSERT INTO public.discrepancy_review_events (organization_id, discrepancy_case_id, reconciliation_run_id, actor_user_id, event_type, to_status, to_reason_category, case_row_version) VALUES (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 'NOTE_ADDED', 'OPEN', 'UNEXPLAINED_VARIANCE', 1)",
       ),
       await runNegativeTest(
         client,

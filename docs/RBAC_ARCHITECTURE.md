@@ -1,8 +1,8 @@
 # ClearCOD — Role-Based Access Control (RBAC) Architecture
 
-**Milestones:** Step 06D (Team & RBAC), Step 07B (Core Business APIs & Receipt Allocation), Step 07C (Orders Management), Step 07D (Couriers & Shipments Management), Step 08B.1–08B.2 (CSV Import Preview, Atomic Commit & Import History), Step 09A (Independent COD Reconciliation Engine)  
+**Milestones:** Step 06D (Team & RBAC), Step 07B (Core Business APIs & Receipt Allocation), Step 07C (Orders Management), Step 07D (Couriers & Shipments Management), Step 08B.1–08B.2 (CSV Import Preview, Atomic Commit & Import History), Step 09A (Independent COD Reconciliation Engine), Step 09B (Persistent Reconciliation Snapshots & Discrepancy Review Workflow)  
 **Target Environment:** Isolated Development Branch (`dev-migration-test`, Neon PostgreSQL 18.7)  
-**Source of Truth:** `src/lib/rbac/permissions.ts`, `src/server/services/organization-context.ts`, `src/server/services/team-management.ts`, `src/server/services/orders.ts`, `src/server/services/couriers.ts`, `src/server/services/shipments.ts`, `src/server/services/import-preview.ts`, `src/server/services/import-commit.ts`, `src/server/services/import-history.ts`, `src/server/services/reconciliation-preview.ts`, `drizzle/migrations/0007_team_management_security.sql`, `0011_permission_sync_hardening.sql`, `0014_orders_write_gateway_security.sql`, `0016_logistics_write_gateway_security.sql`, `0018_import_write_gateway_security.sql`
+**Source of Truth:** `src/lib/rbac/permissions.ts`, `src/server/services/organization-context.ts`, `src/server/services/team-management.ts`, `src/server/services/orders.ts`, `src/server/services/couriers.ts`, `src/server/services/shipments.ts`, `src/server/services/import-preview.ts`, `src/server/services/import-commit.ts`, `src/server/services/import-history.ts`, `src/server/services/reconciliation-preview.ts`, `src/server/services/reconciliation-runs.ts`, `src/server/services/discrepancies.ts`, `drizzle/migrations/0007_team_management_security.sql`, `0011_permission_sync_hardening.sql`, `0014_orders_write_gateway_security.sql`, `0016_logistics_write_gateway_security.sql`, `0018_import_write_gateway_security.sql`, `0020_reconciliation_write_gateway_security.sql`
 
 ---
 
@@ -21,7 +21,7 @@ ClearCOD uses a **deny-by-default, server-enforced, tenant-scoped RBAC model** b
 
 ClearCOD defines five organization roles (`OWNER`, `ADMIN`, `FINANCE`, `OPERATIONS`, `VIEWER`).
 
-### 2.1 Currently Enforced Permissions (Steps 06D–09A)
+### 2.1 Currently Enforced Permissions (Steps 06D–09B)
 
 These permissions are actively enforced today across server pages, API route handlers, and PostgreSQL `SECURITY DEFINER` routines:
 
@@ -44,7 +44,10 @@ These permissions are actively enforced today across server pages, API route han
 | `imports:preview` | Allow | Allow | Allow | Deny | Deny | `/dashboard/import`, `POST /api/imports/preview` (read-only CSV validation & signed confirmation token issuance) |
 | `imports:commit` | Allow | Allow | Allow | Deny | Deny | `POST /api/imports/commit`, `app_commit_csv_import()` (`clearcod_import_definer`, atomic source record commit) |
 | `imports:history:read` | Allow | Allow | Allow | Deny | Deny | `/dashboard/import/history`, `/dashboard/import/history/[id]`, `GET /api/imports`, `GET /api/imports/[id]`, `GET /api/imports/[id]/rows` |
-| `reconciliation:read` | Allow | Allow | Allow | Deny | Deny | `/dashboard/reconciliation`, `GET /api/reconciliation/preview` (strictly read-only independent COD reconciliation preview; zero DB writes) |
+| `reconciliation:read` | Allow | Allow | Allow | Deny | Deny | `/dashboard/reconciliation`, `/dashboard/reconciliation/runs/[id]`, `GET /api/reconciliation/preview`, `GET /api/reconciliation/runs`, `GET /api/reconciliation/runs/[id]` |
+| `reconciliation:write` | Allow | Allow | Allow | Deny | Deny | `POST /api/reconciliation/runs`, `app_save_reconciliation_run()` (`clearcod_reconciliation_definer`, server-recalculated immutable snapshot & discrepancy creation) |
+| `discrepancies:read` | Allow | Allow | Allow | Deny | Deny | `/dashboard/discrepancies`, `/dashboard/discrepancies/[id]`, `GET /api/discrepancies`, `GET /api/discrepancies/[id]` |
+| `discrepancies:review` | Allow | Allow | Allow | Deny | Deny | `POST /api/discrepancies/[id]/review`, `app_transition_discrepancy_case()` (`clearcod_reconciliation_definer`, optimistic-locked review status, notes & reason categories) |
 | `reports:financial:read` | Allow | Allow | Allow | Deny | Allow | `GET /api/dashboard/summary` financial block & live `/dashboard` financial KPIs |
 
 ### 2.2 Future Reserved Permissions (Upcoming Milestones)
@@ -106,13 +109,13 @@ Enforced inside PostgreSQL (`public.app_manage_organization_member`) under trans
 
 ---
 
-## 5. Ten-Role PostgreSQL Privilege Separation
+## 5. Eleven-Role PostgreSQL Privilege Separation
 
 | PostgreSQL Role | Login | Purpose & Exact Boundaries |
 | --- | :---: | --- |
 | `clearcod_owner` | Yes (Migration Only) | Schema migrations & DDL via `.env.migration.local`. Never used by Next.js runtime. |
 | `clearcod_auth` | Yes (Runtime Auth) | `auth.*` schema only (Better Auth). Zero privileges on `public.*`. |
-| `clearcod_app` | Yes (Runtime App) | `SELECT`-only on the 13 `FORCE RLS` tenant tables (including `import_source_rows`) + `EXECUTE` on explicitly granted identity (2), onboarding (3), team (8), receipt-allocation (1), order-management (3), courier/shipment logistics (6), and atomic CSV import (1) `SECURITY DEFINER` functions. Zero direct table writes. Zero access to `public.users`, `auth.*`, or `drizzle.*`. |
+| `clearcod_app` | Yes (Runtime App) | `SELECT`-only on the 17 `FORCE RLS` tenant tables (including `reconciliation_runs`, `reconciliation_result_rows`, `discrepancy_cases`, and `discrepancy_review_events`) + `EXECUTE` on explicitly granted identity (2), onboarding (3), team (8), receipt-allocation (1), order-management (3), courier/shipment logistics (6), atomic CSV import (1), and reconciliation/discrepancy (2) `SECURITY DEFINER` functions. Zero direct table writes. Zero access to `public.users`, `auth.*`, or `drizzle.*`. |
 | `clearcod_identity_definer` | `NOLOGIN` | Owns 2 identity mapping functions (`public.users` only). `NOSUPERUSER`, `NOBYPASSRLS`. |
 | `clearcod_org_onboarding_definer` | `NOLOGIN` | Owns 3 onboarding/membership lookup functions. `NOSUPERUSER`, `NOBYPASSRLS`. |
 | `clearcod_team_definer` | `NOLOGIN` | Owns 8 team/invitation functions + narrowly scoped `team_definer_invitation_by_token_hash` SELECT policy. `NOSUPERUSER`, `NOBYPASSRLS`. |
@@ -120,5 +123,6 @@ Enforced inside PostgreSQL (`public.app_manage_organization_member`) under trans
 | `clearcod_order_definer` | `NOLOGIN` | Owns `enforce_order_mutation_integrity` (trigger) and `app_create_order`, `app_update_order`, `app_cancel_order` (`OWNER`/`ADMIN`/`OPERATIONS` only, idempotent, row-version locked, advisory-locked against `clearcod:org-team:<org>`). `NOSUPERUSER`, `NOBYPASSRLS`. |
 | `clearcod_logistics_definer` | `NOLOGIN` | Owns `enforce_courier_mutation_integrity` & `enforce_shipment_mutation_integrity` (triggers) plus 6 courier/shipment gateways (`OWNER`/`ADMIN` for couriers; `OWNER`/`ADMIN`/`OPERATIONS` for shipments, `FOR UPDATE` locks on `orders`/`couriers`/`shipments`). `NOSUPERUSER`, `NOBYPASSRLS`. |
 | `clearcod_import_definer` | `NOLOGIN` | Owns `enforce_import_record_immutability`, `prevent_import_source_row_mutation` (triggers) and `app_commit_csv_import` (`OWNER`/`ADMIN`/`FINANCE` only, actor-bound durable idempotency, `FOR SHARE` courier/shipment freshness locks, `clearcod:org-team:<org>` shared lock, append-only INSERT into `import_records`/`import_source_rows`/`audit_logs` only). `NOSUPERUSER`, `NOBYPASSRLS`. |
+| `clearcod_reconciliation_definer` | `NOLOGIN` | Owns 4 immutability triggers (`enforce_reconciliation_run_immutability`, `prevent_reconciliation_result_row_mutation`, `enforce_discrepancy_case_immutability`, `prevent_discrepancy_review_event_mutation`) and 2 gateways (`app_save_reconciliation_run`, `app_transition_discrepancy_case`) restricted to `OWNER`/`ADMIN`/`FINANCE` under `clearcod:org-team:<org>` shared lock, `FOR SHARE` courier/shipment/order freshness locks, and `FOR UPDATE` discrepancy row-version concurrency locks. `NOSUPERUSER`, `NOBYPASSRLS`. |
 
 All `SECURITY DEFINER` functions declare `SET search_path = pg_catalog, pg_temp`, use static parameterized SQL (zero dynamic `EXECUTE`), and have `REVOKE ALL ON FUNCTION ... FROM PUBLIC` and `FROM clearcod_auth`.

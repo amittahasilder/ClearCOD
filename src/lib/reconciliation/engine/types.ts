@@ -269,6 +269,11 @@ export interface ReconciliationPreviewResponseDto {
   readonly paymentDisclaimerNotice: string;
   readonly ruleProviderId: "SYNTHETIC_FEE_RULES_V1";
   readonly ruleVersion: string;
+  readonly inputFingerprint: string;
+  readonly previewToken: string;
+  readonly previewExpiresAt: string;
+  readonly alreadySavedRunId: string | null;
+  readonly alreadySavedRunNumber: number | null;
   readonly importRecord: {
     readonly id: string;
     readonly sanitizedFilename: string;
@@ -281,6 +286,7 @@ export interface ReconciliationPreviewResponseDto {
       readonly id: string;
       readonly code: string;
       readonly displayName: string;
+      readonly rowVersion: number;
     };
   };
   readonly summary: {
@@ -311,4 +317,192 @@ export interface ReconciliationPreviewResponseDto {
     readonly totalPages: number;
   };
   readonly rows: readonly ReconciliationRowDto[];
+}
+
+// ---------------------------------------------------------------------------
+// Step 09B — Persistent Reconciliation Snapshots & Discrepancy Review DTOs
+// ---------------------------------------------------------------------------
+
+export interface ReconciliationRunSummaryDto {
+  readonly id: string;
+  readonly runNumber: number;
+  readonly status: "ACTIVE" | "SUPERSEDED";
+  readonly supersededByRunId: string | null;
+  readonly supersededAt: string | null;
+  readonly isSyntheticTest: boolean;
+  readonly eligibleForRealSettlement: boolean;
+  readonly importRecordId: string;
+  readonly importFilename: string;
+  readonly courier: {
+    readonly id: string;
+    readonly code: string;
+    readonly displayName: string;
+    readonly rowVersion: number;
+  };
+  readonly adapterId: string;
+  readonly adapterVersion: string;
+  readonly ruleProviderId: string;
+  readonly ruleVersion: string;
+  readonly inputFingerprint: string;
+  readonly currencyCode: string;
+  readonly counts: {
+    readonly totalSourceRows: number;
+    readonly uniqueBusinessEventRows: number;
+    readonly duplicateSkippedCount: number;
+    readonly matchedAmountCount: number;
+    readonly positiveVarianceCount: number;
+    readonly negativeVarianceCount: number;
+    readonly expectedUnavailableCount: number;
+    readonly reportedUnavailableCount: number;
+    readonly reviewRequiredCount: number;
+    readonly missingInputCount: number;
+    readonly reconciledRowsCount: number;
+    readonly discrepancyCaseCount: number;
+  };
+  readonly isComplete: boolean;
+  readonly completeTotals: {
+    readonly expectedNetPoisha: string;
+    readonly expectedNetBdt: string;
+    readonly courierReportedNetPoisha: string;
+    readonly courierReportedNetBdt: string;
+    readonly signedVariancePoisha: string;
+    readonly signedVarianceBdt: string;
+  } | null;
+  readonly partialSubtotals: {
+    readonly isPartial: boolean;
+    readonly includedRowsCount: number;
+    readonly excludedRowsCount: number;
+    readonly expectedNetPoisha: string | null;
+    readonly expectedNetBdt: string | null;
+    readonly courierReportedNetPoisha: string | null;
+    readonly courierReportedNetBdt: string | null;
+    readonly signedVariancePoisha: string | null;
+    readonly signedVarianceBdt: string | null;
+  };
+  readonly createdBy: {
+    readonly userId: string;
+    readonly fullName: string | null;
+    readonly email: string | null;
+  };
+  readonly createdAt: string;
+}
+
+export interface SavedReconciliationResultRowDto extends ReconciliationRowDto {
+  readonly id: string;
+  readonly matchedShipmentRowVersion: number | null;
+  readonly merchantOrderRowVersion: number | null;
+  readonly merchantDataSource: string | null;
+  readonly merchantRouteZone: string | null;
+  readonly missingInputReasons: readonly string[];
+  readonly discrepancyCaseId: string | null;
+  readonly discrepancyReviewStatus: "OPEN" | "IN_REVIEW" | "REVIEWED" | null;
+  readonly discrepancyReasonCategory: string | null;
+  readonly isSyntheticTest: boolean;
+}
+
+export interface SaveReconciliationRunReceiptDto {
+  readonly reconciliationRunId: string;
+  readonly runNumber: number;
+  readonly status: "ACTIVE" | "SUPERSEDED";
+  readonly importRecordId: string;
+  readonly inputFingerprint: string;
+  readonly ruleProviderId: string;
+  readonly ruleVersion: string;
+  readonly discrepancyCaseCount: number;
+  readonly supersededRunId: string | null;
+  readonly auditLogId: string;
+  readonly createdAt: string;
+  readonly idempotentReplay: boolean;
+  readonly isSyntheticTest: true;
+  readonly eligibleForRealSettlement: false;
+  readonly syntheticTestNotice: string;
+}
+
+export interface DiscrepancyCaseSummaryDto {
+  readonly id: string;
+  readonly reconciliationRunId: string;
+  readonly reconciliationRunNumber: number;
+  readonly reconciliationRunStatus: "ACTIVE" | "SUPERSEDED";
+  readonly reconciliationResultRowId: string;
+  readonly importRecordId: string;
+  readonly importFilename: string;
+  readonly importSourceRowId: string;
+  readonly courier: {
+    readonly id: string;
+    readonly code: string;
+    readonly displayName: string;
+  };
+  readonly matchedShipmentId: string | null;
+  readonly businessEventKey: string;
+  readonly consignmentRef: string;
+  readonly statementRef: string;
+  readonly classification:
+    | "POSITIVE_VARIANCE"
+    | "NEGATIVE_VARIANCE"
+    | "EXPECTED_AMOUNT_UNAVAILABLE"
+    | "REPORTED_AMOUNT_UNAVAILABLE"
+    | "REVIEW_REQUIRED";
+  readonly detectedReasonCategory: string;
+  readonly reasonCategory: string;
+  readonly expectedNetPoisha: string | null;
+  readonly expectedNetBdt: string | null;
+  readonly courierReportedNetPoisha: string | null;
+  readonly courierReportedNetBdt: string | null;
+  readonly signedVariancePoisha: string | null;
+  readonly signedVarianceBdt: string | null;
+  readonly reviewStatus: "OPEN" | "IN_REVIEW" | "REVIEWED";
+  readonly latestNote: string | null;
+  readonly isSuperseded: boolean;
+  readonly supersededAt: string | null;
+  readonly isSyntheticTest: boolean;
+  readonly eligibleForRealSettlement: boolean;
+  readonly rowVersion: number;
+  readonly reviewedAt: string | null;
+  readonly reopenedAt: string | null;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface DiscrepancyReviewEventDto {
+  readonly id: string;
+  readonly eventType:
+    | "CASE_CREATED"
+    | "REVIEW_STARTED"
+    | "NOTE_ADDED"
+    | "CATEGORY_UPDATED"
+    | "MARKED_REVIEWED"
+    | "REOPENED"
+    | "SUPERSEDED";
+  readonly fromStatus: "OPEN" | "IN_REVIEW" | "REVIEWED" | null;
+  readonly toStatus: "OPEN" | "IN_REVIEW" | "REVIEWED";
+  readonly fromReasonCategory: string | null;
+  readonly toReasonCategory: string;
+  readonly note: string | null;
+  readonly caseRowVersion: number;
+  readonly actor: {
+    readonly userId: string;
+    readonly fullName: string | null;
+    readonly email: string | null;
+  };
+  readonly createdAt: string;
+}
+
+export interface DiscrepancyCaseDetailDto extends DiscrepancyCaseSummaryDto {
+  readonly syntheticTestNotice: string;
+  readonly varianceInterpretationNotice: string;
+  readonly paymentDisclaimerNotice: string;
+  readonly reviewNonFinancialNotice: string;
+  readonly calculationEvidence: SavedReconciliationResultRowDto;
+  readonly runProvenance: {
+    readonly id: string;
+    readonly runNumber: number;
+    readonly status: "ACTIVE" | "SUPERSEDED";
+    readonly inputFingerprint: string;
+    readonly adapterId: string;
+    readonly adapterVersion: string;
+    readonly ruleProviderId: string;
+    readonly ruleVersion: string;
+    readonly createdAt: string;
+  };
+  readonly reviewEvents: readonly DiscrepancyReviewEventDto[];
 }

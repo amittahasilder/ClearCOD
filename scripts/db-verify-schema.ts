@@ -17,6 +17,10 @@ const EXPECTED_TABLES = [
   "settlement_items",
   "receipts",
   "receipt_allocations",
+  "reconciliation_runs",
+  "reconciliation_result_rows",
+  "discrepancy_cases",
+  "discrepancy_review_events",
   "audit_logs",
 ] as const;
 

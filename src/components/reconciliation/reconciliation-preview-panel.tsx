@@ -8,12 +8,20 @@ import type {
   ReconciliationClassification,
   ReconciliationPreviewResponseDto,
   ReconciliationRowDto,
+  ReconciliationRunSummaryDto,
+  SaveReconciliationRunReceiptDto,
 } from "@/lib/reconciliation/engine/types";
+import type { PaginationMeta } from "@/server/api/validation";
+import type { ActiveWorkspaceReconciliationOverview } from "@/server/services/reconciliation-runs";
 
 interface ReconciliationPreviewPanelProps {
   readonly committedImports: readonly ImportHistoryItemDto[];
   readonly initialSelectedImportId: string;
   readonly initialPreview: ReconciliationPreviewResponseDto | null;
+  readonly initialRuns: readonly ReconciliationRunSummaryDto[];
+  readonly initialRunsPagination: PaginationMeta;
+  readonly initialActiveOverview: ActiveWorkspaceReconciliationOverview | null;
+  readonly canSaveSnapshot: boolean;
   readonly syntheticPolicy: {
     readonly allowed: boolean;
     readonly message: string;
@@ -45,7 +53,10 @@ function classificationBadgeClass(c: ReconciliationClassification): string {
   }
 }
 
-function formatNullableBdt(bdt: string | null, missingLabel = "Unavailable"): string {
+function formatNullableBdt(
+  bdt: string | null,
+  missingLabel = "Unavailable",
+): string {
   if (bdt === null) return missingLabel;
   const isNeg = bdt.startsWith("-");
   const unsigned = isNeg ? bdt.slice(1) : bdt;
@@ -62,10 +73,19 @@ function formatSignedVarianceBdt(bdt: string | null): string {
   return `+${formatNullableBdt(bdt)}`;
 }
 
+function makeClientRequestId(prefix: string): string {
+  const rand = Math.random().toString(36).slice(2, 10);
+  return `${prefix}-${Date.now().toString(36)}-${rand}`;
+}
+
 export function ReconciliationPreviewPanel({
   committedImports,
   initialSelectedImportId,
   initialPreview,
+  initialRuns,
+  initialRunsPagination,
+  initialActiveOverview,
+  canSaveSnapshot,
   syntheticPolicy,
 }: ReconciliationPreviewPanelProps) {
   const [selectedImportId, setSelectedImportId] = useState(
@@ -79,6 +99,73 @@ export function ReconciliationPreviewPanel({
   const [error, setError] = useState<string | null>(null);
   const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
 
+  // Save Snapshot state
+  const [savingSnapshot, setSavingSnapshot] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [savedReceipt, setSavedReceipt] =
+    useState<SaveReconciliationRunReceiptDto | null>(null);
+  const [pendingIdempotencyKey, setPendingIdempotencyKey] = useState<
+    string | null
+  >(null);
+
+  // Historical runs state
+  const [runs, setRuns] =
+    useState<readonly ReconciliationRunSummaryDto[]>(initialRuns);
+  const [runsPagination, setRunsPagination] = useState<PaginationMeta>(
+    initialRunsPagination,
+  );
+  const [activeOverview, setActiveOverview] =
+    useState<ActiveWorkspaceReconciliationOverview | null>(
+      initialActiveOverview,
+    );
+  const [runStatusFilter, setRunStatusFilter] = useState("ALL");
+  const [runSearch, setRunSearch] = useState("");
+  const [loadingRuns, setLoadingRuns] = useState(false);
+
+  async function loadRuns(options?: {
+    readonly page?: number;
+    readonly status?: string;
+    readonly search?: string;
+  }) {
+    if (!syntheticPolicy.allowed) return;
+    setLoadingRuns(true);
+    try {
+      const qs = new URLSearchParams();
+      qs.set("page", String(options?.page ?? 1));
+      qs.set("limit", "10");
+      const st = options?.status ?? runStatusFilter;
+      const q = (options?.search ?? runSearch).trim();
+      if (st && st !== "ALL") qs.set("status", st);
+      if (q) qs.set("search", q);
+
+      const res = await fetch(`/api/reconciliation/runs?${qs.toString()}`, {
+        method: "GET",
+        credentials: "same-origin",
+        headers: { "x-request-id": makeClientRequestId("rec-runs") },
+      });
+      const payload = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        data?: {
+          runs?: readonly ReconciliationRunSummaryDto[];
+          activeOverview?: ActiveWorkspaceReconciliationOverview;
+        };
+        meta?: { pagination?: PaginationMeta };
+      } | null;
+
+      if (res.ok && payload?.ok && payload.data?.runs) {
+        setRuns(payload.data.runs);
+        if (payload.data.activeOverview) {
+          setActiveOverview(payload.data.activeOverview);
+        }
+        if (payload.meta?.pagination) {
+          setRunsPagination(payload.meta.pagination);
+        }
+      }
+    } finally {
+      setLoadingRuns(false);
+    }
+  }
+
   async function loadPreview(options: {
     readonly importId: string;
     readonly page?: number;
@@ -88,6 +175,7 @@ export function ReconciliationPreviewPanel({
     if (!options.importId) return;
     setLoading(true);
     setError(null);
+    setSaveError(null);
     try {
       const qs = new URLSearchParams();
       qs.set("importId", options.importId);
@@ -101,6 +189,7 @@ export function ReconciliationPreviewPanel({
       const res = await fetch(`/api/reconciliation/preview?${qs.toString()}`, {
         method: "GET",
         credentials: "same-origin",
+        headers: { "x-request-id": makeClientRequestId("rec-prev") },
       });
       const payload = (await res.json().catch(() => null)) as {
         ok?: boolean;
@@ -118,6 +207,7 @@ export function ReconciliationPreviewPanel({
       }
 
       setPreview(payload.data.reconciliation);
+      setPendingIdempotencyKey(null);
       setExpandedRowId(null);
     } catch {
       setError("Unable to reach the reconciliation preview server.");
@@ -126,12 +216,78 @@ export function ReconciliationPreviewPanel({
     }
   }
 
+  async function handleSaveSnapshot() {
+    if (!preview || !canSaveSnapshot || savingSnapshot) return;
+    setSavingSnapshot(true);
+    setSaveError(null);
+
+    const idemKey =
+      pendingIdempotencyKey ??
+      `rec-save-${preview.importRecord.id.slice(0, 8)}-${preview.inputFingerprint.slice(0, 16)}-${Date.now().toString(36)}`;
+    if (!pendingIdempotencyKey) {
+      setPendingIdempotencyKey(idemKey);
+    }
+
+    try {
+      const res = await fetch("/api/reconciliation/runs", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "content-type": "application/json",
+          "idempotency-key": idemKey,
+          "x-request-id": makeClientRequestId("rec-save"),
+        },
+        body: JSON.stringify({
+          importId: preview.importRecord.id,
+          previewToken: preview.previewToken,
+          expectedInputFingerprint: preview.inputFingerprint,
+          idempotencyKey: idemKey,
+        }),
+      });
+
+      const payload = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        data?: { receipt?: SaveReconciliationRunReceiptDto };
+        error?: { code?: string; message?: string };
+      } | null;
+
+      if (!res.ok || !payload?.ok || !payload.data?.receipt) {
+        setSaveError(
+          payload?.error?.message ||
+            "Unable to save reconciliation snapshot right now.",
+        );
+        return;
+      }
+
+      setSavedReceipt(payload.data.receipt);
+      await Promise.all([
+        loadPreview({
+          importId: preview.importRecord.id,
+          page: preview.pagination.page,
+        }),
+        loadRuns({ page: 1 }),
+      ]);
+    } catch {
+      setSaveError("Network error while saving reconciliation snapshot.");
+    } finally {
+      setSavingSnapshot(false);
+    }
+  }
+
   function handleSelectImport(newId: string) {
     setSelectedImportId(newId);
     setSearch("");
     setClassification("ALL");
+    setSavedReceipt(null);
+    setSaveError(null);
+    setPendingIdempotencyKey(null);
     if (newId && syntheticPolicy.allowed) {
-      void loadPreview({ importId: newId, page: 1, search: "", classification: "ALL" });
+      void loadPreview({
+        importId: newId,
+        page: 1,
+        search: "",
+        classification: "ALL",
+      });
     } else {
       setPreview(null);
     }
@@ -143,6 +299,11 @@ export function ReconciliationPreviewPanel({
     void loadPreview({ importId: selectedImportId, page: 1 });
   }
 
+  function handleRunsFilterSubmit(e: FormEvent) {
+    e.preventDefault();
+    void loadRuns({ page: 1 });
+  }
+
   const activeTotals = preview
     ? preview.summary.isComplete
       ? preview.summary.completeTotals
@@ -151,55 +312,69 @@ export function ReconciliationPreviewPanel({
 
   return (
     <div className="space-y-6">
-      {/* Mandatory Prominent Synthetic Test Reconciliation Disclaimer */}
+      {/* Mandatory Prominent Synthetic Test Results Banner */}
       <div
         role="region"
         aria-label="Synthetic test reconciliation notice"
         className="rounded-2xl border border-amber-300 bg-amber-50 p-5 text-xs text-amber-950 shadow-xs space-y-2"
       >
-        <p className="font-semibold uppercase tracking-wider text-amber-900">
-          Synthetic Test Reconciliation — Not Verified Financial Results
-        </p>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="font-semibold uppercase tracking-wider text-amber-900">
+            Synthetic Test Results — Not Verified Real Courier Financial Statements
+          </p>
+          <span className="inline-flex items-center rounded-full border border-amber-400 bg-amber-100 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-amber-950">
+            TEST-ONLY • NOT ELIGIBLE FOR REAL SETTLEMENT
+          </span>
+        </div>
         <p className="leading-5 text-amber-900">
-          <span className="font-semibold">
-            Read-only preview (0 records created).
-          </span>{" "}
-          Independent expected amounts are calculated exclusively from merchant
-          orders, merchant shipments, and deterministic synthetic test rules (
+          Preview loads are strictly read-only. Saving a reconciliation snapshot
+          requires an explicit authorized action and records immutable synthetic
+          test evidence calculated under{" "}
           <span className="font-mono font-semibold">SYNTHETIC_FEE_RULES_V1</span>
-          ). Courier-reported fees are never copied into expected fees, and no
-          real courier contract (Pathao, Steadfast, RedX, Paperfly) is active.
+          . No real courier fee contract (Pathao, Steadfast, RedX, Paperfly) is
+          active, and no settlements, receipts, or balance postings are created.
         </p>
         <p className="leading-5 text-amber-900">
           <span className="font-semibold">Variance meaning:</span> Positive
           variance means independent expected net exceeds courier-reported net —{" "}
-          <span className="font-semibold">not proven lost money</span>. Neither
-          delivery status nor reconciliation totals confirm bank or MFS receipt.
+          <span className="font-semibold">
+            an operational review item, never proven lost or stolen money
+          </span>
+          . Delivery status and reconciliation totals never confirm bank or MFS
+          receipt.
         </p>
       </div>
 
-      {/* Committed Import Selector Card */}
+      {/* Committed Import Selector & Explicit Save Action Card */}
       <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs space-y-4">
         <div className="flex flex-col gap-2 border-b border-slate-200 pb-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <p className="text-xs font-semibold uppercase tracking-widest text-[#1D4ED8]">
-              Independent COD Calculation Engine
+              Independent COD Calculation &amp; Snapshot Engine
             </p>
             <h2 className="mt-1 text-xl font-semibold tracking-tight text-[#0B1B34] sm:text-2xl">
-              Reconciliation Preview
+              COD Reconciliation &amp; Snapshots
             </h2>
           </div>
-          <span
-            className={
-              syntheticPolicy.allowed
-                ? "inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-800"
-                : "inline-flex items-center rounded-full border border-rose-200 bg-rose-50 px-3 py-1 text-xs font-medium text-rose-800"
-            }
-          >
-            {syntheticPolicy.allowed
-              ? "Synthetic Test Mode Approved"
-              : "Synthetic Mode Restricted"}
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href="/dashboard/discrepancies"
+              className="inline-flex items-center rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-[#0B1B34] hover:bg-slate-50"
+            >
+              Discrepancy Review Queue →
+            </Link>
+            <span
+              className={
+                syntheticPolicy.allowed
+                  ? "inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-800"
+                  : "inline-flex items-center rounded-full border border-rose-200 bg-rose-50 px-3 py-1 text-xs font-medium text-rose-800"
+              }
+            >
+              {syntheticPolicy.allowed
+                ? "Synthetic Test Mode Approved"
+                : "Synthetic Mode Restricted"}
+            </span>
+          </div>
         </div>
 
         {!syntheticPolicy.allowed && (
@@ -229,8 +404,8 @@ export function ReconciliationPreviewPanel({
             </Link>
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
-            <div className="sm:col-span-3">
+          <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
+            <div className="lg:col-span-6">
               <label
                 htmlFor="reconciliation-import-select"
                 className="block text-xs font-medium text-slate-700"
@@ -240,48 +415,145 @@ export function ReconciliationPreviewPanel({
               <select
                 id="reconciliation-import-select"
                 value={selectedImportId}
-                disabled={loading || !syntheticPolicy.allowed}
+                disabled={loading || savingSnapshot || !syntheticPolicy.allowed}
                 onChange={(e) => handleSelectImport(e.target.value)}
                 className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-[#0B1B34] focus:border-[#1D4ED8] focus:outline-none disabled:bg-slate-100"
               >
                 {committedImports.map((imp) => (
                   <option key={imp.id} value={imp.id}>
-                    {imp.sanitizedFilename} — {imp.courier?.displayName ?? "Courier"}{" "}
-                    ({imp.rowCount} rows •{" "}
-                    {new Date(imp.processedAt ?? imp.createdAt).toLocaleDateString()})
+                    {imp.sanitizedFilename} —{" "}
+                    {imp.courier?.displayName ?? "Courier"} ({imp.rowCount} rows
+                    •{" "}
+                    {new Date(
+                      imp.processedAt ?? imp.createdAt,
+                    ).toLocaleDateString()}
+                    )
                   </option>
                 ))}
               </select>
             </div>
-            <div className="flex items-end">
+            <div className="flex items-end lg:col-span-3">
               <button
                 type="button"
-                disabled={loading || !selectedImportId || !syntheticPolicy.allowed}
+                disabled={
+                  loading ||
+                  savingSnapshot ||
+                  !selectedImportId ||
+                  !syntheticPolicy.allowed
+                }
                 onClick={() =>
                   void loadPreview({ importId: selectedImportId, page: 1 })
                 }
-                className="inline-flex w-full items-center justify-center rounded-lg bg-[#0B1B34] px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex w-full items-center justify-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-[#0B1B34] shadow-xs hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {loading ? "Calculating..." : "Recalculate Preview"}
               </button>
             </div>
+            <div className="flex items-end lg:col-span-3">
+              {canSaveSnapshot && (
+                <button
+                  type="button"
+                  disabled={
+                    loading ||
+                    savingSnapshot ||
+                    !preview ||
+                    !syntheticPolicy.allowed ||
+                    Boolean(preview.alreadySavedRunId)
+                  }
+                  onClick={() => void handleSaveSnapshot()}
+                  className="inline-flex w-full items-center justify-center rounded-lg bg-[#1D4ED8] px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-[#1E40AF] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {savingSnapshot
+                    ? "Saving Snapshot..."
+                    : preview?.alreadySavedRunId
+                      ? `Snapshot #${preview.alreadySavedRunNumber} Saved`
+                      : "Save Reconciliation"}
+                </button>
+              )}
+            </div>
           </div>
         )}
 
-        {error && (
+        {preview?.alreadySavedRunId && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-3 text-xs text-[#0B1B34]">
+            <span>
+              Exact input fingerprint{" "}
+              <code className="font-mono text-[11px] text-[#1D4ED8]">
+                {preview.inputFingerprint.slice(0, 16)}…
+              </code>{" "}
+              is already saved as immutable{" "}
+              <span className="font-semibold">
+                Run #{preview.alreadySavedRunNumber}
+              </span>
+              .
+            </span>
+            <div className="flex items-center gap-3">
+              <Link
+                href={`/dashboard/reconciliation/runs/${preview.alreadySavedRunId}`}
+                className="font-semibold text-[#1D4ED8] hover:underline"
+              >
+                Open Saved Snapshot →
+              </Link>
+              <Link
+                href={`/dashboard/discrepancies?reconciliationRunId=${preview.alreadySavedRunId}`}
+                className="font-semibold text-[#0B1B34] hover:underline"
+              >
+                View Run Discrepancies →
+              </Link>
+            </div>
+          </div>
+        )}
+
+        {savedReceipt && (
+          <div
+            role="status"
+            className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-xs text-emerald-950 space-y-1.5"
+          >
+            <p className="font-semibold">
+              Synthetic Reconciliation Snapshot #{savedReceipt.runNumber} Saved
+              Successfully
+              {savedReceipt.idempotentReplay ? " (Idempotent Replay)" : ""}
+            </p>
+            <p className="text-emerald-900">
+              Created{" "}
+              <span className="font-mono font-semibold">
+                {savedReceipt.discrepancyCaseCount}
+              </span>{" "}
+              discrepancy review case(s) (excluding matched rows).
+              {savedReceipt.supersededRunId
+                ? " Earlier active snapshot for this import was marked SUPERSEDED with full history preserved."
+                : ""}
+            </p>
+            <div className="flex flex-wrap items-center gap-4 pt-1">
+              <Link
+                href={`/dashboard/reconciliation/runs/${savedReceipt.reconciliationRunId}`}
+                className="font-semibold text-emerald-900 underline"
+              >
+                Inspect Saved Snapshot #{savedReceipt.runNumber} →
+              </Link>
+              <Link
+                href={`/dashboard/discrepancies?reconciliationRunId=${savedReceipt.reconciliationRunId}`}
+                className="font-semibold text-[#1D4ED8] underline"
+              >
+                Review Discrepancy Cases ({savedReceipt.discrepancyCaseCount}) →
+              </Link>
+            </div>
+          </div>
+        )}
+
+        {(error || saveError) && (
           <div
             role="alert"
             className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-900"
           >
-            {error}
+            {saveError ?? error}
           </div>
         )}
       </section>
 
-      {/* Reconciliation Results */}
+      {/* Reconciliation Preview Results */}
       {preview && (
         <>
-          {/* Incomplete Calculation Warning Banner */}
           {!preview.summary.isComplete && (
             <div
               role="status"
@@ -333,7 +605,8 @@ export function ReconciliationPreviewPanel({
                   : "Unavailable"}
               </p>
               <p className="mt-1 text-[11px] text-slate-500">
-                Source: {preview.importRecord.sanitizedFilename} (Not bank receipt)
+                Source: {preview.importRecord.sanitizedFilename} (Not bank
+                receipt)
               </p>
             </div>
 
@@ -349,7 +622,8 @@ export function ReconciliationPreviewPanel({
                   : "Unavailable"}
               </p>
               <p className="mt-1 text-[11px] text-slate-500">
-                Positive variance means expected exceeds reported, not proven lost money.
+                Positive variance means expected exceeds reported, not proven
+                lost money.
               </p>
             </div>
           </section>
@@ -409,7 +683,8 @@ export function ReconciliationPreviewPanel({
 
             <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-[11px] text-slate-600 space-y-1">
               <p className="font-mono text-[#0B1B34]">
-                Expected Net = Expected COD − Delivery Fee − Return Fee − Other Fees + Authorized Adjustment
+                Expected Net = Expected COD − Delivery Fee − Return Fee − Other
+                Fees + Authorized Adjustment
               </p>
               <p className="font-mono text-[#0B1B34]">
                 Signed Variance = Expected Net − Courier-Reported Net
@@ -419,13 +694,17 @@ export function ReconciliationPreviewPanel({
                 <span className="font-mono font-semibold">
                   {preview.ruleProviderId} v{preview.ruleVersion}
                 </span>{" "}
-                • Read-only calculation preview (0 settlements, receipts, or
-                allocations created).
+                • Input Fingerprint:{" "}
+                <span className="font-mono">
+                  {preview.inputFingerprint.slice(0, 16)}…
+                </span>{" "}
+                • Matched rows create 0 discrepancy cases; non-matched rows
+                create review cases on save.
               </p>
             </div>
           </section>
 
-          {/* Searchable, Filterable & Paginated Reconciliation Table */}
+          {/* Searchable, Filterable & Paginated Reconciliation Preview Table */}
           <section className="rounded-2xl border border-slate-200 bg-white shadow-xs">
             <form
               onSubmit={handleFilterSubmit}
@@ -483,11 +762,15 @@ export function ReconciliationPreviewPanel({
                     <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                       <tr>
                         <th className="px-3 py-2.5">Row / Consignment</th>
-                        <th className="px-3 py-2.5">Status (Merchant / Courier)</th>
+                        <th className="px-3 py-2.5">
+                          Status (Merchant / Courier)
+                        </th>
                         <th className="px-3 py-2.5">Classification</th>
                         <th className="px-3 py-2.5 text-right">Expected Net</th>
                         <th className="px-3 py-2.5 text-right">Reported Net</th>
-                        <th className="px-3 py-2.5 text-right">Signed Variance</th>
+                        <th className="px-3 py-2.5 text-right">
+                          Signed Variance
+                        </th>
                         <th className="px-3 py-2.5 text-right">Breakdown</th>
                       </tr>
                     </thead>
@@ -495,7 +778,10 @@ export function ReconciliationPreviewPanel({
                       {preview.rows.map((r: ReconciliationRowDto) => {
                         const isOpen = expandedRowId === r.sourceRowId;
                         return (
-                          <tr key={r.sourceRowId} className="hover:bg-slate-50/70">
+                          <tr
+                            key={r.sourceRowId}
+                            className="hover:bg-slate-50/70"
+                          >
                             <td className="px-3 py-2.5">
                               <p className="font-mono font-semibold text-[#0B1B34]">
                                 #{r.sourceRowNumber} • {r.consignmentRef}
@@ -514,7 +800,7 @@ export function ReconciliationPreviewPanel({
                               >
                                 {CLASSIFICATION_LABELS[r.classification]}
                               </span>
-                              <p className="mt-0.5 text-[10px] text-slate-500 max-w-xs">
+                              <p className="mt-0.5 max-w-xs text-[10px] text-slate-500">
                                 {r.explanation}
                               </p>
                             </td>
@@ -550,120 +836,147 @@ export function ReconciliationPreviewPanel({
                 </div>
 
                 {/* Expanded Calculation Breakdown Drawer */}
-                {expandedRowId && (() => {
-                  const row = preview.rows.find(
-                    (x) => x.sourceRowId === expandedRowId,
-                  );
-                  if (!row) return null;
-                  return (
-                    <div className="border-t border-slate-200 bg-slate-50 p-5 text-xs space-y-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <p className="font-semibold text-[#0B1B34]">
-                          Calculation Breakdown — Consignment{" "}
-                          <span className="font-mono text-[#1D4ED8]">
-                            {row.consignmentRef}
-                          </span>{" "}
-                          ({row.ruleProviderId} v{row.ruleVersion}
-                          {row.ruleCode ? ` • ${row.ruleCode}` : ""})
-                        </p>
-                        {row.matchedShipmentId && (
-                          <Link
-                            href={`/dashboard/shipments/${row.matchedShipmentId}`}
-                            className="font-mono text-[11px] font-semibold text-[#1D4ED8] hover:underline"
-                          >
-                            View Shipment →
-                          </Link>
-                        )}
-                      </div>
-                      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-                        <div className="rounded-xl border border-slate-200 bg-white p-3.5">
-                          <p className="font-semibold uppercase tracking-wider text-[10px] text-slate-500">
-                            Independent Merchant Expected
+                {expandedRowId &&
+                  (() => {
+                    const row = preview.rows.find(
+                      (x) => x.sourceRowId === expandedRowId,
+                    );
+                    if (!row) return null;
+                    return (
+                      <div className="border-t border-slate-200 bg-slate-50 p-5 text-xs space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="font-semibold text-[#0B1B34]">
+                            Calculation Breakdown — Consignment{" "}
+                            <span className="font-mono text-[#1D4ED8]">
+                              {row.consignmentRef}
+                            </span>{" "}
+                            ({row.ruleProviderId} v{row.ruleVersion}
+                            {row.ruleCode ? ` • ${row.ruleCode}` : ""})
                           </p>
-                          <dl className="mt-2 grid grid-cols-2 gap-2 font-mono text-[11px]">
-                            <dt className="text-slate-500">Expected COD:</dt>
-                            <dd className="text-right text-[#0B1B34]">
-                              {formatNullableBdt(row.independentExpected.expectedCodBdt)}
-                            </dd>
-                            <dt className="text-slate-500">Delivery Fee:</dt>
-                            <dd className="text-right text-[#0B1B34]">
-                              {formatNullableBdt(
-                                row.independentExpected.expectedDeliveryFeeBdt,
-                              )}
-                            </dd>
-                            <dt className="text-slate-500">Return Fee:</dt>
-                            <dd className="text-right text-[#0B1B34]">
-                              {formatNullableBdt(
-                                row.independentExpected.expectedReturnFeeBdt,
-                              )}
-                            </dd>
-                            <dt className="text-slate-500">Other Charges:</dt>
-                            <dd className="text-right text-[#0B1B34]">
-                              {formatNullableBdt(
-                                row.independentExpected.expectedOtherFeeBdt,
-                                "Not Applicable (null)",
-                              )}
-                            </dd>
-                            <dt className="text-slate-500">Authorized Adj.:</dt>
-                            <dd className="text-right text-[#0B1B34]">
-                              {formatNullableBdt(
-                                row.independentExpected.authorizedAdjustmentBdt,
-                                "None (null)",
-                              )}
-                            </dd>
-                            <dt className="font-semibold text-[#0B1B34]">Expected Net:</dt>
-                            <dd className="text-right font-semibold text-[#0B1B34]">
-                              {formatNullableBdt(row.independentExpected.expectedNetBdt)}
-                            </dd>
-                          </dl>
+                          {row.matchedShipmentId && (
+                            <Link
+                              href={`/dashboard/shipments/${row.matchedShipmentId}`}
+                              className="font-mono text-[11px] font-semibold text-[#1D4ED8] hover:underline"
+                            >
+                              View Shipment →
+                            </Link>
+                          )}
                         </div>
+                        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                          <div className="rounded-xl border border-slate-200 bg-white p-3.5">
+                            <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                              Independent Merchant Expected
+                            </p>
+                            <dl className="mt-2 grid grid-cols-2 gap-2 font-mono text-[11px]">
+                              <dt className="text-slate-500">Expected COD:</dt>
+                              <dd className="text-right text-[#0B1B34]">
+                                {formatNullableBdt(
+                                  row.independentExpected.expectedCodBdt,
+                                )}
+                              </dd>
+                              <dt className="text-slate-500">Delivery Fee:</dt>
+                              <dd className="text-right text-[#0B1B34]">
+                                {formatNullableBdt(
+                                  row.independentExpected
+                                    .expectedDeliveryFeeBdt,
+                                )}
+                              </dd>
+                              <dt className="text-slate-500">Return Fee:</dt>
+                              <dd className="text-right text-[#0B1B34]">
+                                {formatNullableBdt(
+                                  row.independentExpected.expectedReturnFeeBdt,
+                                )}
+                              </dd>
+                              <dt className="text-slate-500">Other Charges:</dt>
+                              <dd className="text-right text-[#0B1B34]">
+                                {formatNullableBdt(
+                                  row.independentExpected.expectedOtherFeeBdt,
+                                  "Not Applicable (null)",
+                                )}
+                              </dd>
+                              <dt className="text-slate-500">
+                                Authorized Adj.:
+                              </dt>
+                              <dd className="text-right text-[#0B1B34]">
+                                {formatNullableBdt(
+                                  row.independentExpected
+                                    .authorizedAdjustmentBdt,
+                                  "None (null)",
+                                )}
+                              </dd>
+                              <dt className="font-semibold text-[#0B1B34]">
+                                Expected Net:
+                              </dt>
+                              <dd className="text-right font-semibold text-[#0B1B34]">
+                                {formatNullableBdt(
+                                  row.independentExpected.expectedNetBdt,
+                                )}
+                              </dd>
+                            </dl>
+                          </div>
 
-                        <div className="rounded-xl border border-slate-200 bg-white p-3.5">
-                          <p className="font-semibold uppercase tracking-wider text-[10px] text-slate-500">
-                            Courier-Reported Source Evidence
-                          </p>
-                          <dl className="mt-2 grid grid-cols-2 gap-2 font-mono text-[11px]">
-                            <dt className="text-slate-500">Reported COD:</dt>
-                            <dd className="text-right text-slate-700">
-                              {formatNullableBdt(row.courierReported.grossCodBdt)}
-                            </dd>
-                            <dt className="text-slate-500">Reported Delivery:</dt>
-                            <dd className="text-right text-slate-700">
-                              {formatNullableBdt(row.courierReported.deliveryFeeBdt)}
-                            </dd>
-                            <dt className="text-slate-500">Reported Return:</dt>
-                            <dd className="text-right text-slate-700">
-                              {formatNullableBdt(row.courierReported.returnFeeBdt)}
-                            </dd>
-                            <dt className="text-slate-500">Reported Other:</dt>
-                            <dd className="text-right text-slate-700">
-                              {formatNullableBdt(
-                                row.courierReported.otherFeeBdt,
-                                "Missing (null)",
-                              )}
-                            </dd>
-                            <dt className="text-slate-500">Reported Adj.:</dt>
-                            <dd className="text-right text-slate-700">
-                              {formatNullableBdt(
-                                row.courierReported.adjustmentBdt,
-                                "Missing (null)",
-                              )}
-                            </dd>
-                            <dt className="font-semibold text-[#1D4ED8]">Reported Net:</dt>
-                            <dd className="text-right font-semibold text-[#1D4ED8]">
-                              {formatNullableBdt(row.courierReported.netSettlementBdt)}
-                            </dd>
-                          </dl>
+                          <div className="rounded-xl border border-slate-200 bg-white p-3.5">
+                            <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                              Courier-Reported Source Evidence
+                            </p>
+                            <dl className="mt-2 grid grid-cols-2 gap-2 font-mono text-[11px]">
+                              <dt className="text-slate-500">Reported COD:</dt>
+                              <dd className="text-right text-slate-700">
+                                {formatNullableBdt(
+                                  row.courierReported.grossCodBdt,
+                                )}
+                              </dd>
+                              <dt className="text-slate-500">
+                                Reported Delivery:
+                              </dt>
+                              <dd className="text-right text-slate-700">
+                                {formatNullableBdt(
+                                  row.courierReported.deliveryFeeBdt,
+                                )}
+                              </dd>
+                              <dt className="text-slate-500">
+                                Reported Return:
+                              </dt>
+                              <dd className="text-right text-slate-700">
+                                {formatNullableBdt(
+                                  row.courierReported.returnFeeBdt,
+                                )}
+                              </dd>
+                              <dt className="text-slate-500">
+                                Reported Other:
+                              </dt>
+                              <dd className="text-right text-slate-700">
+                                {formatNullableBdt(
+                                  row.courierReported.otherFeeBdt,
+                                  "Missing (null)",
+                                )}
+                              </dd>
+                              <dt className="text-slate-500">Reported Adj.:</dt>
+                              <dd className="text-right text-slate-700">
+                                {formatNullableBdt(
+                                  row.courierReported.adjustmentBdt,
+                                  "Missing (null)",
+                                )}
+                              </dd>
+                              <dt className="font-semibold text-[#1D4ED8]">
+                                Reported Net:
+                              </dt>
+                              <dd className="text-right font-semibold text-[#1D4ED8]">
+                                {formatNullableBdt(
+                                  row.courierReported.netSettlementBdt,
+                                )}
+                              </dd>
+                            </dl>
+                          </div>
                         </div>
+                        <ul className="list-disc pl-5 text-[11px] text-slate-600 space-y-0.5">
+                          {row.provenanceNotes.map((note, idx) => (
+                            <li key={idx}>{note}</li>
+                          ))}
+                        </ul>
                       </div>
-                      <ul className="list-disc pl-5 text-[11px] text-slate-600 space-y-0.5">
-                        {row.provenanceNotes.map((note, idx) => (
-                          <li key={idx}>{note}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  );
-                })()}
+                    );
+                  })()}
 
                 {/* Mobile Cards */}
                 <div className="divide-y divide-slate-200 md:hidden">
@@ -679,22 +992,34 @@ export function ReconciliationPreviewPanel({
                           {CLASSIFICATION_LABELS[r.classification]}
                         </span>
                       </div>
-                      <p className="text-[11px] text-slate-500">{r.explanation}</p>
+                      <p className="text-[11px] text-slate-500">
+                        {r.explanation}
+                      </p>
                       <div className="grid grid-cols-3 gap-2 pt-1 font-mono text-[11px]">
                         <div>
-                          <span className="block text-[10px] text-slate-500">Expected</span>
+                          <span className="block text-[10px] text-slate-500">
+                            Expected
+                          </span>
                           <span>
-                            {formatNullableBdt(r.independentExpected.expectedNetBdt)}
+                            {formatNullableBdt(
+                              r.independentExpected.expectedNetBdt,
+                            )}
                           </span>
                         </div>
                         <div>
-                          <span className="block text-[10px] text-slate-500">Reported</span>
+                          <span className="block text-[10px] text-slate-500">
+                            Reported
+                          </span>
                           <span className="text-[#1D4ED8]">
-                            {formatNullableBdt(r.courierReported.netSettlementBdt)}
+                            {formatNullableBdt(
+                              r.courierReported.netSettlementBdt,
+                            )}
                           </span>
                         </div>
                         <div>
-                          <span className="block text-[10px] text-slate-500">Variance</span>
+                          <span className="block text-[10px] text-slate-500">
+                            Variance
+                          </span>
                           <span className="font-semibold">
                             {formatSignedVarianceBdt(r.signedVarianceBdt)}
                           </span>
@@ -707,7 +1032,8 @@ export function ReconciliationPreviewPanel({
                 {/* Pagination */}
                 <div className="flex items-center justify-between border-t border-slate-200 px-4 py-3 text-xs text-slate-600">
                   <span>
-                    Page {preview.pagination.page} of {preview.pagination.totalPages}
+                    Page {preview.pagination.page} of{" "}
+                    {preview.pagination.totalPages}
                   </span>
                   <div className="flex items-center gap-2">
                     <button
@@ -746,6 +1072,293 @@ export function ReconciliationPreviewPanel({
           </section>
         </>
       )}
+
+      {/* Historical Saved Reconciliation Snapshots (Complete vs Partial Separated, Superseded Never Double-Counted) */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs space-y-5">
+        <div className="flex flex-col gap-2 border-b border-slate-200 pb-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-widest text-[#1D4ED8]">
+              Immutable Snapshot History
+            </p>
+            <h3 className="mt-1 text-lg font-semibold text-[#0B1B34]">
+              Saved Reconciliation Runs
+            </h3>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Active snapshot summaries exclude superseded runs so overlapping
+              calculations are never double-counted. Complete totals and partial
+              subtotals are reported separately.
+            </p>
+          </div>
+          <Link
+            href="/dashboard/discrepancies"
+            className="inline-flex items-center rounded-lg bg-[#0B1B34] px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+          >
+            Open Discrepancy Queue →
+          </Link>
+        </div>
+
+        {activeOverview && (
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-xs">
+              <p className="font-semibold uppercase tracking-wider text-[10px] text-slate-500">
+                Active vs Superseded Snapshots
+              </p>
+              <p className="mt-2 font-mono text-xl font-bold text-[#0B1B34]">
+                {activeOverview.activeRunCount} Active
+              </p>
+              <p className="mt-1 text-[11px] text-slate-500">
+                {activeOverview.supersededRunCount} Superseded (excluded from
+                active totals) • {activeOverview.activeDiscrepancyCasesCount}{" "}
+                active discrepancy case(s)
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 text-xs">
+              <p className="font-semibold uppercase tracking-wider text-[10px] text-emerald-800">
+                Active Complete Snapshots ({activeOverview.activeCompleteRunsCount})
+              </p>
+              <p className="mt-2 font-mono text-xl font-bold text-[#0B1B34]">
+                {activeOverview.activeCompleteRunsTotals
+                  ? formatSignedVarianceBdt(
+                      activeOverview.activeCompleteRunsTotals.signedVarianceBdt,
+                    )
+                  : "None"}
+              </p>
+              <p className="mt-1 font-mono text-[11px] text-slate-600">
+                {activeOverview.activeCompleteRunsTotals
+                  ? `Exp ${formatNullableBdt(activeOverview.activeCompleteRunsTotals.expectedNetBdt)} vs Rep ${formatNullableBdt(activeOverview.activeCompleteRunsTotals.courierReportedNetBdt)}`
+                  : "No active 100%-complete snapshots yet"}
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-orange-200 bg-orange-50/50 p-4 text-xs">
+              <p className="font-semibold uppercase tracking-wider text-[10px] text-orange-900">
+                Active Incomplete Partial Subtotals (
+                {activeOverview.activeIncompleteRunsCount})
+              </p>
+              <p className="mt-2 font-mono text-xl font-bold text-[#0B1B34]">
+                {activeOverview.activeIncompleteRunsPartialSubtotals
+                  ? formatSignedVarianceBdt(
+                      activeOverview.activeIncompleteRunsPartialSubtotals
+                        .signedVarianceBdt,
+                    )
+                  : "None"}
+              </p>
+              <p className="mt-1 font-mono text-[11px] text-slate-600">
+                {activeOverview.activeIncompleteRunsPartialSubtotals
+                  ? `${activeOverview.activeIncompleteRunsPartialSubtotals.includedRowsCount} calculated / ${activeOverview.activeIncompleteRunsPartialSubtotals.excludedRowsCount} excluded row(s)`
+                  : "No active incomplete snapshots"}
+              </p>
+            </div>
+          </div>
+        )}
+
+        <form
+          onSubmit={handleRunsFilterSubmit}
+          className="flex flex-wrap items-center gap-2"
+        >
+          <input
+            type="search"
+            value={runSearch}
+            onChange={(e) => setRunSearch(e.target.value)}
+            placeholder="Search filename, courier, fingerprint..."
+            aria-label="Search saved reconciliation runs"
+            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-[#0B1B34] focus:border-[#1D4ED8] focus:outline-none sm:w-64"
+          />
+          <select
+            value={runStatusFilter}
+            onChange={(e) => setRunStatusFilter(e.target.value)}
+            aria-label="Filter saved runs by status"
+            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-[#0B1B34] focus:border-[#1D4ED8] focus:outline-none"
+          >
+            <option value="ALL">All Statuses</option>
+            <option value="ACTIVE">Active Only</option>
+            <option value="SUPERSEDED">Superseded (Historical)</option>
+          </select>
+          <button
+            type="submit"
+            disabled={loadingRuns}
+            className="rounded-lg bg-[#0B1B34] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+          >
+            {loadingRuns ? "Loading..." : "Filter Runs"}
+          </button>
+        </form>
+
+        {runs.length === 0 ? (
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-6 text-center text-xs text-slate-500">
+            No saved reconciliation snapshots match your current filter. Use{" "}
+            <span className="font-semibold text-[#0B1B34]">
+              Save Reconciliation
+            </span>{" "}
+            above to record an immutable snapshot.
+          </div>
+        ) : (
+          <>
+            <div className="hidden overflow-x-auto md:block">
+              <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
+                <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  <tr>
+                    <th className="px-3 py-2.5">Run / Import</th>
+                    <th className="px-3 py-2.5">Status &amp; Rule</th>
+                    <th className="px-3 py-2.5">Totals Mode</th>
+                    <th className="px-3 py-2.5 text-right">Signed Variance</th>
+                    <th className="px-3 py-2.5 text-right">Discrepancies</th>
+                    <th className="px-3 py-2.5 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {runs.map((run) => {
+                    const varianceBdt = run.isComplete
+                      ? run.completeTotals?.signedVarianceBdt ?? null
+                      : run.partialSubtotals.signedVarianceBdt;
+                    return (
+                      <tr key={run.id} className="hover:bg-slate-50/70">
+                        <td className="px-3 py-2.5">
+                          <p className="font-mono font-semibold text-[#0B1B34]">
+                            Run #{run.runNumber} • {run.importFilename}
+                          </p>
+                          <p className="font-mono text-[11px] text-slate-500">
+                            {run.courier.displayName} •{" "}
+                            {new Date(run.createdAt).toLocaleString()}
+                          </p>
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={
+                                run.status === "ACTIVE"
+                                  ? "inline-flex rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800"
+                                  : "inline-flex rounded-full border border-slate-300 bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600"
+                              }
+                            >
+                              {run.status}
+                            </span>
+                            <span className="inline-flex rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-900">
+                              SYNTHETIC TEST
+                            </span>
+                          </div>
+                          <p className="mt-0.5 font-mono text-[10px] text-slate-500">
+                            {run.ruleProviderId} v{run.ruleVersion}
+                          </p>
+                        </td>
+                        <td className="px-3 py-2.5 text-[11px]">
+                          {run.isComplete ? (
+                            <span className="font-semibold text-emerald-800">
+                              Complete ({run.counts.reconciledRowsCount} rows)
+                            </span>
+                          ) : (
+                            <span className="font-semibold text-orange-800">
+                              Partial ({run.partialSubtotals.includedRowsCount}/
+                              {run.counts.uniqueBusinessEventRows} rows)
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono font-semibold text-[#0B1B34]">
+                          {formatSignedVarianceBdt(varianceBdt)}
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono font-semibold text-[#1D4ED8]">
+                          {run.counts.discrepancyCaseCount}
+                        </td>
+                        <td className="px-3 py-2.5 text-right">
+                          <div className="inline-flex items-center gap-2">
+                            <Link
+                              href={`/dashboard/reconciliation/runs/${run.id}`}
+                              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#0B1B34] hover:bg-slate-50"
+                            >
+                              Snapshot
+                            </Link>
+                            <Link
+                              href={`/dashboard/discrepancies?reconciliationRunId=${run.id}`}
+                              className="rounded-lg bg-[#1D4ED8] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#1E40AF]"
+                            >
+                              Cases ({run.counts.discrepancyCaseCount})
+                            </Link>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Mobile Historical Run Cards */}
+            <div className="divide-y divide-slate-200 md:hidden">
+              {runs.map((run) => {
+                const varianceBdt = run.isComplete
+                  ? run.completeTotals?.signedVarianceBdt ?? null
+                  : run.partialSubtotals.signedVarianceBdt;
+                return (
+                  <div key={run.id} className="py-3.5 text-xs space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono font-semibold text-[#0B1B34]">
+                        Run #{run.runNumber} • {run.importFilename}
+                      </span>
+                      <span
+                        className={
+                          run.status === "ACTIVE"
+                            ? "rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800"
+                            : "rounded-full border border-slate-300 bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600"
+                        }
+                      >
+                        {run.status}
+                      </span>
+                    </div>
+                    <p className="font-mono text-[11px] text-slate-500">
+                      {run.isComplete ? "Complete" : "Partial"} • Variance{" "}
+                      {formatSignedVarianceBdt(varianceBdt)} •{" "}
+                      {run.counts.discrepancyCaseCount} case(s)
+                    </p>
+                    <div className="flex items-center gap-2 pt-1">
+                      <Link
+                        href={`/dashboard/reconciliation/runs/${run.id}`}
+                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#0B1B34]"
+                      >
+                        View Snapshot
+                      </Link>
+                      <Link
+                        href={`/dashboard/discrepancies?reconciliationRunId=${run.id}`}
+                        className="rounded-lg bg-[#1D4ED8] px-2.5 py-1 text-[11px] font-semibold text-white"
+                      >
+                        Review Cases
+                      </Link>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center justify-between border-t border-slate-200 pt-3 text-xs text-slate-600">
+              <span>
+                Page {runsPagination.page} of{" "}
+                {Math.max(1, runsPagination.totalPages)}
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={loadingRuns || !runsPagination.hasPreviousPage}
+                  onClick={() =>
+                    void loadRuns({ page: runsPagination.page - 1 })
+                  }
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-medium text-[#0B1B34] hover:bg-slate-50 disabled:opacity-45"
+                >
+                  Previous
+                </button>
+                <button
+                  type="button"
+                  disabled={loadingRuns || !runsPagination.hasNextPage}
+                  onClick={() =>
+                    void loadRuns({ page: runsPagination.page + 1 })
+                  }
+                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-medium text-[#0B1B34] hover:bg-slate-50 disabled:opacity-45"
+                >
+                  Next
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+      </section>
     </div>
   );
 }

@@ -11,6 +11,11 @@ import {
   reconcileImportRows,
 } from "../src/lib/reconciliation/engine/calculator.ts";
 import {
+  detectDiscrepancyEvidence,
+  DISCREPANCY_REASON_LABELS,
+  requiresDiscrepancyCase,
+} from "../src/lib/reconciliation/engine/discrepancy-classifier.ts";
+import {
   resolveSyntheticFeeRule,
   SYNTHETIC_FEE_RULE_PROVIDER_ID,
   SYNTHETIC_FEE_RULE_VERSION,
@@ -22,6 +27,12 @@ import {
   PG_BIGINT_MIN,
 } from "../src/server/db/poisha.ts";
 import { evaluateSyntheticImportPolicy } from "../src/server/services/import-preview-policy.ts";
+import {
+  computeReconciliationInputFingerprint,
+  resolveReconciliationPreviewSigningKey,
+  signReconciliationPreviewToken,
+  verifyReconciliationPreviewToken,
+} from "../src/server/services/reconciliation-preview-token.ts";
 
 function makeRow(
   overrides: Partial<ReconciliationRowInput> = {},
@@ -453,4 +464,209 @@ test("REC-6: enforces Step 09A reconciliation:read RBAC (OWNER/ADMIN/FINANCE onl
   if (!prodPolicy.allowed) {
     assert.equal(prodPolicy.code, "SYNTHETIC_IMPORT_DISABLED_IN_PRODUCTION");
   }
+});
+
+test("REC-7: Step 09B discrepancy classifier assigns evidence-backed categories only when supported and never creates cases for MATCHED_AMOUNT", () => {
+  // 1. MATCHED_AMOUNT -> no discrepancy case
+  const matched = reconcileImportRows([makeRow()]).rows[0]!;
+  assert.equal(requiresDiscrepancyCase(matched), false);
+  const matchedEv = detectDiscrepancyEvidence(matched);
+  assert.equal(matchedEv.shouldCreateCase, false);
+  assert.equal(matchedEv.detectedReasonCategory, null);
+
+  // 2. Delivery fee difference ONLY when COD, return, other, adjustment match
+  const delivDiff = reconcileImportRows([
+    makeRow({
+      courierReported: {
+        grossCodPoisha: BigInt(180_000),
+        deliveryFeePoisha: BigInt(10_000), // expected 8000 -> +2000 variance
+        returnFeePoisha: BigInt(0),
+        otherFeePoisha: BigInt(0),
+        adjustmentPoisha: null,
+        netSettlementPoisha: BigInt(170_000),
+      },
+    }),
+  ]).rows[0]!;
+  assert.equal(
+    detectDiscrepancyEvidence(delivDiff).detectedReasonCategory,
+    "DELIVERY_FEE_DIFFERENCE",
+  );
+
+  // 3. COD difference ONLY
+  const codDiff = reconcileImportRows([
+    makeRow({
+      courierReported: {
+        grossCodPoisha: BigInt(175_000), // expected 180000 -> +5000 variance
+        deliveryFeePoisha: BigInt(8_000),
+        returnFeePoisha: BigInt(0),
+        otherFeePoisha: BigInt(0),
+        adjustmentPoisha: null,
+        netSettlementPoisha: BigInt(167_000),
+      },
+    }),
+  ]).rows[0]!;
+  assert.equal(
+    detectDiscrepancyEvidence(codDiff).detectedReasonCategory,
+    "COD_DIFFERENCE",
+  );
+
+  // 4. Multiple component differences (both COD and delivery fee differ)
+  const multiDiff = reconcileImportRows([
+    makeRow({
+      courierReported: {
+        grossCodPoisha: BigInt(175_000), // +5000
+        deliveryFeePoisha: BigInt(10_000), // +2000
+        returnFeePoisha: BigInt(0),
+        otherFeePoisha: BigInt(0),
+        adjustmentPoisha: null,
+        netSettlementPoisha: BigInt(165_000), // +7000
+      },
+    }),
+  ]).rows[0]!;
+  assert.equal(
+    detectDiscrepancyEvidence(multiDiff).detectedReasonCategory,
+    "MULTIPLE_COMPONENT_DIFFERENCES",
+  );
+
+  // 5. Nullable component ambiguity -> falls back to UNEXPLAINED_VARIANCE (never guesses!)
+  const ambiguousAdj = reconcileImportRows([
+    makeRow({
+      merchantAuthorizedAdjustmentPoisha: null,
+      courierReported: {
+        grossCodPoisha: BigInt(180_000),
+        deliveryFeePoisha: BigInt(8_000),
+        returnFeePoisha: BigInt(0),
+        otherFeePoisha: BigInt(0),
+        adjustmentPoisha: BigInt(-1_000), // courier reported non-zero adjustment while merchant is null
+        netSettlementPoisha: BigInt(171_000),
+      },
+    }),
+  ]).rows[0]!;
+  assert.equal(
+    detectDiscrepancyEvidence(ambiguousAdj).detectedReasonCategory,
+    "UNEXPLAINED_VARIANCE",
+  );
+
+  // 6. Missing evidence & status mismatch
+  const statusMismatch = reconcileImportRows([
+    makeRow({
+      merchantShipmentStatus: "DISPATCHED",
+      courierReportedStatus: "DELIVERED",
+    }),
+  ]).rows[0]!;
+  assert.equal(
+    detectDiscrepancyEvidence(statusMismatch).detectedReasonCategory,
+    "STATUS_MISMATCH",
+  );
+
+  // Verify no reason label describes discrepancies as stolen, lost, or recovered money
+  for (const label of Object.values(DISCREPANCY_REASON_LABELS)) {
+    assert.doesNotMatch(label, /stolen|lost|recovered/i);
+  }
+});
+
+test("REC-8: Step 09B RBAC permissions, canonical input fingerprint, and signed preview token integrity", () => {
+  for (const perm of [
+    "reconciliation:write",
+    "discrepancies:read",
+    "discrepancies:review",
+  ] as const) {
+    assert.ok(ENFORCED_PERMISSIONS.includes(perm));
+    assert.equal(roleHasPermission("OWNER", perm), true);
+    assert.equal(roleHasPermission("ADMIN", perm), true);
+    assert.equal(roleHasPermission("FINANCE", perm), true);
+    assert.equal(roleHasPermission("OPERATIONS", perm), false);
+    assert.equal(roleHasPermission("VIEWER", perm), false);
+  }
+
+  const baseFpInput = {
+    organizationId: "11111111-1111-4111-8111-111111111111",
+    importRecordId: "22222222-2222-4222-8222-222222222222",
+    fileSha256: "a".repeat(64),
+    courierId: "33333333-3333-4333-8333-333333333333",
+    courierCode: "SYNTH",
+    courierRowVersion: 1,
+    adapterId: "SYNTHETIC_TEST_V1",
+    adapterVersion: "1.0.0",
+    ruleProviderId: "SYNTHETIC_FEE_RULES_V1",
+    ruleVersion: "1.0.0",
+    rows: [
+      {
+        sourceRowId: "44444444-4444-4444-8444-444444444444",
+        sourceRowNumber: 2,
+        businessEventKey: "b".repeat(64),
+        statementRef: "ST-1",
+        consignmentRef: "CN-1",
+        statusDate: "2026-11-25",
+        settlementDate: "2026-11-28",
+        currencyCode: "BDT",
+        courierReportedStatus: "DELIVERED",
+        courierReportedGrossCodPoisha: "100000",
+        courierReportedDeliveryFeePoisha: "6000",
+        courierReportedReturnFeePoisha: "0",
+        courierReportedOtherFeePoisha: "0",
+        courierReportedAdjustmentPoisha: null,
+        courierReportedNetSettlementPoisha: "94000",
+        matchedShipmentId: "55555555-5555-4555-8555-555555555555",
+        matchedShipmentRowVersion: 2,
+        merchantShipmentStatus: "DELIVERED",
+        merchantDataSource: "MANUAL",
+        merchantRouteZone: "DHAKA_METRO",
+        shipmentCodCollectedPoisha: "100000",
+        shipmentAdjustmentPoisha: "0",
+        merchantOrderId: "66666666-6666-4666-8666-666666666666",
+        merchantOrderRowVersion: 1,
+        orderExpectedCodPoisha: "100000",
+      },
+    ],
+  };
+
+  const fp1 = computeReconciliationInputFingerprint(baseFpInput);
+  const fp2 = computeReconciliationInputFingerprint(baseFpInput);
+  assert.equal(fp1, fp2);
+  assert.match(fp1, /^[a-f0-9]{64}$/);
+
+  const fpChangedVersion = computeReconciliationInputFingerprint({
+    ...baseFpInput,
+    ruleVersion: "1.1.0",
+  });
+  assert.notEqual(fp1, fpChangedVersion);
+
+  const key = resolveReconciliationPreviewSigningKey({
+    dedicatedSecret: "synthetic-test-secret-with-at-least-32-bytes!!",
+  });
+  const tok = signReconciliationPreviewToken(
+    {
+      v: 1,
+      sub: "77777777-7777-4777-8777-777777777777",
+      org: baseFpInput.organizationId,
+      imp: baseFpInput.importRecordId,
+      cid: baseFpInput.courierId,
+      cv: 1,
+      aid: "SYNTHETIC_TEST_V1",
+      av: "1.0.0",
+      rpid: "SYNTHETIC_FEE_RULES_V1",
+      rv: "1.0.0",
+      ifp: fp1,
+      iat: 1_700_000_000,
+      exp: 1_700_000_900,
+    },
+    key,
+  );
+
+  const validRes = verifyReconciliationPreviewToken(tok, key, {
+    nowEpochSeconds: 1_700_000_100,
+  });
+  assert.equal(validRes.ok, true);
+
+  const expiredRes = verifyReconciliationPreviewToken(tok, key, {
+    nowEpochSeconds: 1_700_000_901,
+  });
+  assert.equal(expiredRes.ok, false);
+  if (!expiredRes.ok) assert.equal(expiredRes.code, "PREVIEW_TOKEN_EXPIRED");
+
+  const tamperedRes = verifyReconciliationPreviewToken(`${tok}x`, key, {
+    nowEpochSeconds: 1_700_000_100,
+  });
+  assert.equal(tamperedRes.ok, false);
 });

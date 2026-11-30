@@ -263,3 +263,47 @@ Every response sets:
     - `ruleProvider`: `{ providerId: "SYNTHETIC_FEE_RULES_V1", ruleSetVersion: "1.0.0", isSynthetic: true, formulaExpression }`
     - `importRecord` metadata & `summary`: `totalRows`, `classificationCounts`, `isComplete`, `completeTotals` (strictly `null` whenever any row is incomplete or requires review), and labeled `partialSubtotals`
     - `rows[]`: separate `independentExpected` and `courierReported` integer-poisha + formatted-BDT structures, exact `signedVariancePoisha`/`signedVarianceBdt`, `ruleProvenance`, `issues[]`, and `pagination`.
+    - Step 09B additions on preview DTO: `inputFingerprint` (64-hex SHA-256), `previewToken` (15-minute HMAC-SHA256 token bound to actor, workspace, import, courier `rowVersion`, and `inputFingerprint`), `previewExpiresAt`, `alreadySavedRunId`, and `alreadySavedRunNumber`.
+
+---
+
+## 6. Persistent Reconciliation Snapshots & Discrepancy Review Endpoints (Step 09B)
+
+All endpoints below enforce live verified session authentication, active workspace selection, synthetic workspace allowlisting (`403 SYNTHETIC_IMPORT_DISABLED_IN_PRODUCTION` in production; `403 WORKSPACE_NOT_APPROVED_FOR_SYNTHETIC_IMPORT` for non-allowlisted workspaces), `Cache-Control: private, no-store`, `Vary: Cookie`, and `X-Request-Id`. `OPERATIONS`, `VIEWER`, and `SUSPENDED` memberships receive `403 FORBIDDEN`.
+
+### `POST /api/reconciliation/runs`
+- **Permission:** `reconciliation:write` (`OWNER`, `ADMIN`, `FINANCE` ONLY)
+- **Required Protection:** Same-origin CSRF check (`Origin` / `Sec-Fetch-Site` -> `403 INVALID_ORIGIN`), `Content-Type: application/json` (`415`), `64 KiB` body cap (`413`), rate limit (`20` saves / `60`s -> `429`), strict JSON field allowlist (`importId`, `previewToken`, optional `expectedInputFingerprint`, `idempotencyKey` or `Idempotency-Key` header). Any client-submitted `rows`, `totals`, `classifications`, or identity fields return `400 INVALID_INPUT`.
+- **Execution Semantics:** Recalculates all import rows on the server inside the authorized tenant transaction, rejects expired tokens (`409 PREVIEW_TOKEN_EXPIRED`) and stale previews (`409 STALE_PREVIEW`), acquires `FOR SHARE` locks on `couriers`, `shipments`, and `orders` inside `public.app_save_reconciliation_run(...)`, supersedes any prior `ACTIVE` run for that import while preserving history, creates discrepancy cases ONLY for non-matched rows, and writes an atomic `RECONCILIATION_RUN_SAVED` audit log.
+- **Responses:**
+  - `201 Created`: `{ ok: true, requestId, data: { receipt } }` (`idempotentReplay: false`, `isSyntheticTest: true`, `eligibleForRealSettlement: false`).
+  - `200 OK` + `Idempotency-Replayed: true`: exact actor + payload replay.
+  - `409 Conflict`: `IDEMPOTENCY_KEY_CONFLICT`, `DUPLICATE_RECONCILIATION_FINGERPRINT`, or `STALE_PREVIEW`.
+
+### `GET /api/reconciliation/runs`
+- **Permission:** `reconciliation:read` (`OWNER`, `ADMIN`, `FINANCE` ONLY)
+- **Query Params:** `page`, `limit`, `importId` (UUID), `status` (`ALL | ACTIVE | SUPERSEDED`), `search` (filename, courier name, fingerprint), `sortBy` (`createdAt | runNumber | discrepancyCaseCount | totalSourceRows`), `sortDir`.
+- **Response (`200 OK`):** `{ ok: true, requestId, data: { runs, activeOverview, syntheticTestNotice, varianceInterpretationNotice, paymentDisclaimerNotice }, meta: { pagination } }`. `activeOverview` excludes `SUPERSEDED` snapshots and keeps `activeCompleteRunsTotals` strictly separate from `activeIncompleteRunsPartialSubtotals`.
+
+### `GET /api/reconciliation/runs/[id]`
+- **Permission:** `reconciliation:read` (`OWNER`, `ADMIN`, `FINANCE` ONLY)
+- **Query Params:** `page`, `limit`, `classification`, `search`, `sortBy`, `sortDir`.
+- **Response:** `200 OK` `{ ok: true, requestId, data: { run, rows, ...notices }, meta: { pagination } }`, or `404 RECONCILIATION_RUN_NOT_FOUND` for unknown/cross-tenant IDs.
+
+### `GET /api/discrepancies`
+- **Permission:** `discrepancies:read` (`OWNER`, `ADMIN`, `FINANCE` ONLY)
+- **Query Params:** `page`, `limit`, `reviewStatus` (`ALL | OPEN | IN_REVIEW | REVIEWED`), `classification` (`ALL | POSITIVE_VARIANCE | NEGATIVE_VARIANCE | EXPECTED_AMOUNT_UNAVAILABLE | REPORTED_AMOUNT_UNAVAILABLE | REVIEW_REQUIRED`), `reasonCategory`, `reconciliationRunId` (UUID), `importId` (UUID), `includeSuperseded` (`true | false`, default `false`), `search` (consignment ref, statement ref, latest note), `sortBy`, `sortDir`.
+- **Response (`200 OK`):** `{ ok: true, requestId, data: { cases, statusCounts, ...notices }, meta: { pagination } }`.
+
+### `GET /api/discrepancies/[id]`
+- **Permission:** `discrepancies:read` (`OWNER`, `ADMIN`, `FINANCE` ONLY)
+- **Response:** `200 OK` `{ ok: true, requestId, data: { discrepancy } }` containing frozen `calculationEvidence`, `runProvenance`, and chronological append-only `reviewEvents[]`, or `404 DISCREPANCY_CASE_NOT_FOUND`.
+
+### `POST /api/discrepancies/[id]/review`
+- **Permission:** `discrepancies:review` (`OWNER`, `ADMIN`, `FINANCE` ONLY)
+- **Required Protection:** Same-origin CSRF check (`403 INVALID_ORIGIN`), `Content-Type: application/json` (`415`), `32 KiB` body cap (`413`), rate limit (`40` transitions / `60`s -> `429`), strict JSON allowlist (`action`, `rowVersion`, `reasonCategory`, `note`).
+- **Supported Actions:** `START_REVIEW`, `ADD_NOTE` (note `>= 3` chars), `UPDATE_CATEGORY` (`reasonCategory` required), `MARK_REVIEWED` (note `>= 5` chars required), `REOPEN` (note `>= 5` chars required; transitions `REVIEWED -> OPEN`).
+- **Responses:**
+  - `200 OK`: `{ ok: true, requestId, data: { discrepancy, reviewEventId, auditLogId } }`.
+  - `409 Conflict`: `STALE_ROW_VERSION`, `INVALID_REVIEW_TRANSITION`, or `DISCREPANCY_CASE_SUPERSEDED`.
+  - Never modifies expected amounts, courier-reported amounts, receipts, shipments, settlements, or financial balances.
