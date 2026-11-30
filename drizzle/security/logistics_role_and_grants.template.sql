@@ -1,0 +1,30 @@
+-- ClearCOD Courier & Shipment Gateway Role & Least-Privilege Grants Template (Step 07D)
+-- Provisioned via scripts/db-provision-logistics-role.ts on dev-migration-test ONLY.
+--
+-- Role: clearcod_logistics_definer
+--   NOLOGIN, NOSUPERUSER, NOCREATEDB, NOCREATEROLE, NOINHERIT, NOREPLICATION, NOBYPASSRLS
+--
+-- Owned functions (SECURITY DEFINER, SET search_path = pg_catalog, pg_temp):
+--   Triggers (EXECUTE revoked from PUBLIC, clearcod_auth, clearcod_app):
+--     - public.enforce_courier_mutation_integrity()
+--     - public.enforce_shipment_mutation_integrity()
+--   Gateways (EXECUTE granted ONLY to clearcod_app; revoked from PUBLIC & clearcod_auth):
+--     - public.app_create_courier(...)
+--     - public.app_update_courier(...)
+--     - public.app_set_courier_active_status(...)
+--     - public.app_create_shipment(...)
+--     - public.app_update_shipment(...)
+--     - public.app_transition_shipment_status(...)
+--
+-- Minimum Table/Column Privileges for clearcod_logistics_definer:
+--   - auth."user": SELECT (id, email_verified)
+--   - public.users: SELECT (id, auth_user_id, is_active)
+--   - public.organizations: SELECT (id, is_active)
+--   - public.organization_memberships: SELECT (organization_id, user_id, role, status)
+--   - public.orders: SELECT (id, organization_id, external_order_ref, order_status, expected_cod_poisha), UPDATE (updated_at) [for FOR UPDATE row lock ONLY; definer never runs UPDATE on orders]
+--   - public.couriers: SELECT/INSERT/UPDATE on approved courier columns (NO DELETE/TRUNCATE)
+--   - public.shipments: SELECT/INSERT/UPDATE on approved shipment columns (NO DELETE/TRUNCATE)
+--   - public.settlement_items: SELECT (id, organization_id, shipment_id)
+--   - public.audit_logs: SELECT (id, organization_id), INSERT (approved columns)
+--
+-- clearcod_app retains ZERO direct INSERT/UPDATE/DELETE/TRUNCATE on couriers, shipments, orders, or audit_logs.

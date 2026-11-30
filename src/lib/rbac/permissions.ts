@@ -14,7 +14,7 @@ export type NonOwnerOrganizationRole =
 
 /**
  * Currently enforced workspace, team, business read, receipt allocation,
- * and orders write permissions (active as of Step 07C).
+ * orders write, courier management, and shipments write permissions (Step 07D).
  */
 export type EnforcedPermission =
   | "workspace:read"
@@ -22,20 +22,22 @@ export type EnforcedPermission =
   | "team:invite"
   | "team:manage_invitations"
   | "team:manage_members"
+  | "couriers:read"
+  | "couriers:write"
   | "orders:read"
   | "orders:write"
   | "shipments:read"
+  | "shipments:write"
   | "settlements:read"
   | "receipts:read"
   | "reports:financial:read"
   | "receipts:allocate";
 
 /**
- * Reserved operational and financial write permissions kept inactive until
- * their dedicated creation/import milestones (Step 07D+).
+ * Reserved financial write permissions kept inactive until their dedicated
+ * creation/import milestones (Step 08+).
  */
 export type FutureReservedPermission =
-  | "shipments:write"
   | "settlements:write"
   | "receipts:write";
 
@@ -47,9 +49,12 @@ export const ENFORCED_PERMISSIONS: readonly EnforcedPermission[] = [
   "team:invite",
   "team:manage_invitations",
   "team:manage_members",
+  "couriers:read",
+  "couriers:write",
   "orders:read",
   "orders:write",
   "shipments:read",
+  "shipments:write",
   "settlements:read",
   "receipts:read",
   "reports:financial:read",
@@ -57,7 +62,6 @@ export const ENFORCED_PERMISSIONS: readonly EnforcedPermission[] = [
 ] as const;
 
 export const FUTURE_RESERVED_PERMISSIONS: readonly FutureReservedPermission[] = [
-  "shipments:write",
   "settlements:write",
   "receipts:write",
 ] as const;
@@ -65,11 +69,12 @@ export const FUTURE_RESERVED_PERMISSIONS: readonly FutureReservedPermission[] = 
 /**
  * Explicit deny-by-default allowlist matrix per organization role.
  *
- * Step 07B Policy:
- * - OWNER / ADMIN / FINANCE: authorized business reads + receipt allocation
- * - OPERATIONS: orders & shipments read only; NO settlements, receipts,
- *   financial reports, or receipt allocations
- * - VIEWER: authorized read-only access including financial reports; NO mutations
+ * Step 07D Policy:
+ * - OWNER: full workspace, team, courier, order, shipment, and receipt allocation control
+ * - ADMIN: team read, courier management, order/shipment management, financial reads & receipt allocation
+ * - FINANCE: read orders/shipments/couriers/settlements/receipts/reports + receipt allocation (read-only on orders/shipments/couriers)
+ * - OPERATIONS: orders & shipments read/write + courier read only; NO courier writes, settlements, receipts, financial reports, or receipt allocations
+ * - VIEWER: authorized read-only access including financial reports & couriers; NO mutations
  */
 export const ROLE_PERMISSION_ALLOWLIST: Readonly<
   Record<OrganizationRole, readonly Permission[]>
@@ -80,6 +85,8 @@ export const ROLE_PERMISSION_ALLOWLIST: Readonly<
     "team:invite",
     "team:manage_invitations",
     "team:manage_members",
+    "couriers:read",
+    "couriers:write",
     "orders:read",
     "orders:write",
     "shipments:read",
@@ -94,6 +101,8 @@ export const ROLE_PERMISSION_ALLOWLIST: Readonly<
   ADMIN: [
     "workspace:read",
     "team:read",
+    "couriers:read",
+    "couriers:write",
     "orders:read",
     "orders:write",
     "shipments:read",
@@ -107,6 +116,7 @@ export const ROLE_PERMISSION_ALLOWLIST: Readonly<
   ],
   FINANCE: [
     "workspace:read",
+    "couriers:read",
     "orders:read",
     "shipments:read",
     "settlements:read",
@@ -118,6 +128,7 @@ export const ROLE_PERMISSION_ALLOWLIST: Readonly<
   ],
   OPERATIONS: [
     "workspace:read",
+    "couriers:read",
     "orders:read",
     "orders:write",
     "shipments:read",
@@ -125,6 +136,7 @@ export const ROLE_PERMISSION_ALLOWLIST: Readonly<
   ],
   VIEWER: [
     "workspace:read",
+    "couriers:read",
     "orders:read",
     "shipments:read",
     "settlements:read",
@@ -160,13 +172,13 @@ export function isAssignableNonOwnerRole(
 
 export const ROLE_DESCRIPTIONS: Record<OrganizationRole, string> = {
   OWNER:
-    "Full workspace control including team management, financial reads, and receipt allocations.",
+    "Full workspace control including team management, courier profiles, orders, shipments, financial reads, and receipt allocations.",
   ADMIN:
-    "Can view team members, read operational and financial records, and allocate receipts.",
+    "Can view team members, manage courier profiles, orders, and shipments, read financial records, and allocate receipts.",
   FINANCE:
-    "Can read business and financial reconciliation data and allocate recorded receipts to settlements.",
+    "Can read couriers, orders, shipments, and financial reconciliation data, and allocate recorded receipts to settlements.",
   OPERATIONS:
-    "Can read orders and courier shipments; no access to settlements, receipts, allocations, or financial summaries.",
+    "Can manage orders and courier shipments and view active couriers; no access to courier management, settlements, receipts, allocations, or financial summaries.",
   VIEWER:
     "Read-only access to permitted business records and financial summaries; cannot perform mutations.",
 };

@@ -21,7 +21,7 @@ interface DashboardShellProps {
   readonly userFullName: string;
   readonly userEmail: string;
   readonly role: OrganizationRole;
-  readonly activeNav?: "overview" | "orders" | "team";
+  readonly activeNav?: "overview" | "orders" | "shipments" | "couriers" | "team";
   readonly activeWorkspaces?: readonly WorkspaceOption[];
   readonly children?: ReactNode;
 }
@@ -55,12 +55,19 @@ const UPCOMING_MODULES = [
 function buildNavItems(role: OrganizationRole): readonly NavItem[] {
   const canReadTeam = roleHasPermission(role, "team:read");
   const canReadOrders = roleHasPermission(role, "orders:read");
+  const canReadShipments = roleHasPermission(role, "shipments:read");
+  const canReadCouriers = roleHasPermission(role, "couriers:read");
   return [
     { id: "overview", label: "Overview", href: "/dashboard", available: true },
     canReadOrders
       ? { id: "orders", label: "Orders", href: "/dashboard/orders", available: true }
       : { id: "orders", label: "Orders", available: false, badge: "Restricted" },
-    { id: "shipments", label: "Shipments", available: false, badge: "Soon" },
+    canReadShipments
+      ? { id: "shipments", label: "Shipments", href: "/dashboard/shipments", available: true }
+      : { id: "shipments", label: "Shipments", available: false, badge: "Restricted" },
+    canReadCouriers
+      ? { id: "couriers", label: "Couriers", href: "/dashboard/couriers", available: true }
+      : { id: "couriers", label: "Couriers", available: false, badge: "Restricted" },
     { id: "settlements", label: "Settlements", available: false, badge: "Soon" },
     { id: "receipts", label: "Receipts", available: false, badge: "Soon" },
     { id: "import", label: "Import Data", available: false, badge: "Soon" },
@@ -78,7 +85,7 @@ function NavList({
   onNavigate,
 }: {
   readonly role: OrganizationRole;
-  readonly activeNav: "overview" | "orders" | "team";
+  readonly activeNav: "overview" | "orders" | "shipments" | "couriers" | "team";
   readonly onNavigate?: () => void;
 }) {
   const items = buildNavItems(role);

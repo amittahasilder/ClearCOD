@@ -75,6 +75,10 @@ export default async function OrderDetailPage({
         <OrderDetailPanel
           order={order}
           canWriteOrders={roleHasPermission(resolved.shell.role, "orders:write")}
+          canWriteShipments={roleHasPermission(
+            resolved.shell.role,
+            "shipments:write",
+          )}
         />
       ) : (
         <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">

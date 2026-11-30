@@ -17,6 +17,7 @@
     "test:financial-integrity": "node --test tests/integration/financial-integrity.integration.test.ts",
     "test:api": "node --test tests/integration/core-api.integration.test.ts",
     "test:orders": "node --test tests/integration/orders-management.integration.test.ts",
+    "test:shipments": "node --test tests/integration/shipments-couriers.integration.test.ts",
     "db:check": "node scripts/db-check.ts",
     "db:verify-role": "node scripts/db-verify-app-role.ts"
   },

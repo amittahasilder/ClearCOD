@@ -29,6 +29,13 @@ import {
   roleHasPermission,
 } from "../src/lib/rbac/permissions.ts";
 import {
+  validateCreateCourierRequest,
+  validateCreateShipmentRequest,
+  validateTransitionShipmentStatusRequest,
+  validateUpdateCourierRequest,
+  validateUpdateShipmentRequest,
+} from "../src/lib/logistics/validation.ts";
+import {
   parseBdtFormInputToPoishaString,
   validateCancelOrderRequest,
   validateCreateOrderRequest,
@@ -568,5 +575,152 @@ test("Step 07C order migrations 0013 and 0014 enforce immutable delete protectio
   assert.match(m0014, /clearcod:order-idemp:/i);
   assert.match(m0014, /clearcod_order_definer/i);
 });
+
+test("Step 07D RBAC policy, courier/shipment validation allowlists, and migrations 0015/0016 enforce strict security boundaries offline", () => {
+  // RBAC permissions activated in Step 07D
+  assert.ok(ENFORCED_PERMISSIONS.includes("couriers:read"));
+  assert.ok(ENFORCED_PERMISSIONS.includes("couriers:write"));
+  assert.ok(ENFORCED_PERMISSIONS.includes("shipments:write"));
+  assert.ok(!FUTURE_RESERVED_PERMISSIONS.includes("shipments:write" as never));
+
+  assert.equal(roleHasPermission("OWNER", "couriers:write"), true);
+  assert.equal(roleHasPermission("ADMIN", "couriers:write"), true);
+  assert.equal(roleHasPermission("OPERATIONS", "couriers:write"), false);
+  assert.equal(roleHasPermission("FINANCE", "couriers:write"), false);
+  assert.equal(roleHasPermission("VIEWER", "couriers:write"), false);
+
+  assert.equal(roleHasPermission("OWNER", "shipments:write"), true);
+  assert.equal(roleHasPermission("ADMIN", "shipments:write"), true);
+  assert.equal(roleHasPermission("OPERATIONS", "shipments:write"), true);
+  assert.equal(roleHasPermission("FINANCE", "shipments:write"), false);
+  assert.equal(roleHasPermission("VIEWER", "shipments:write"), false);
+
+  for (const r of ["OWNER", "ADMIN", "FINANCE", "OPERATIONS", "VIEWER"] as const) {
+    assert.equal(roleHasPermission(r, "couriers:read"), true);
+  }
+
+  // Courier validation + anti-mass-assignment
+  const c = validateCreateCourierRequest({
+    code: " steadfast_bd ",
+    displayName: " Steadfast Courier ",
+    merchantAccountRef: "M-1042",
+  });
+  assert.equal(c.code, "STEADFAST_BD");
+  assert.equal(c.displayName, "Steadfast Courier");
+  assert.throws(
+    () =>
+      validateCreateCourierRequest({
+        code: "REDX",
+        displayName: "RedX",
+        apiKey: "secret-should-fail",
+      }),
+    ApiValidationError,
+  );
+  assert.throws(
+    () =>
+      validateUpdateCourierRequest({
+        rowVersion: 1,
+        organizationId: "11111111-1111-4111-8111-111111111111",
+        isActive: false,
+      }),
+    ApiValidationError,
+  );
+
+  // Shipment creation/update/transition validation + anti-mass-assignment
+  const s = validateCreateShipmentRequest(
+    {
+      orderId: "11111111-1111-4111-8111-111111111111",
+      courierId: "22222222-2222-4222-8222-222222222222",
+      consignmentId: "  SF-90001  ",
+      dispatchDate: "2026-11-29",
+      routeZone: "Dhaka Metro",
+      note: "Manual dispatch",
+    },
+    "ship-idem-key-0001",
+  );
+  assert.equal(s.consignmentId, "SF-90001");
+  assert.equal(s.idempotencyKey, "ship-idem-key-0001");
+
+  // Rejects client COD overrides, status spoofing, dataSource spoofing on shipment create
+  for (const forbidden of [
+    { codCollectedPoisha: "50000" },
+    { status: "DELIVERED" },
+    { dataSource: "CSV_IMPORT" },
+    { organizationId: "33333333-3333-4333-8333-333333333333" },
+  ]) {
+    assert.throws(
+      () =>
+        validateCreateShipmentRequest(
+          {
+            orderId: "11111111-1111-4111-8111-111111111111",
+            courierId: "22222222-2222-4222-8222-222222222222",
+            consignmentId: "SF-SPOOF",
+            dispatchDate: "2026-11-29",
+            ...forbidden,
+          },
+          "ship-spoof-key-0001",
+        ),
+      ApiValidationError,
+    );
+  }
+
+  // Transition validation
+  const tr = validateTransitionShipmentStatusRequest({
+    rowVersion: 1,
+    status: "PARTIAL_DELIVERED",
+    statusDate: "2026-11-30",
+    codCollectedPoisha: "900719925474099900",
+  });
+  assert.equal(tr.codCollectedPoisha, BigInt("900719925474099900"));
+
+  assert.throws(
+    () =>
+      validateTransitionShipmentStatusRequest({
+        rowVersion: 1,
+        status: "PARTIAL_DELIVERED",
+        statusDate: "2026-11-30",
+      }),
+    ApiValidationError,
+  );
+  assert.throws(
+    () =>
+      validateTransitionShipmentStatusRequest({
+        rowVersion: 1,
+        status: "DISPATCHED",
+        statusDate: "2026-11-30",
+      }),
+    ApiValidationError,
+  );
+  assert.throws(
+    () => validateUpdateShipmentRequest({ rowVersion: 1 }),
+    ApiValidationError,
+  );
+
+  // Migrations 0015 and 0016 static SQL security verification
+  const m0015 = readFileSync(
+    "drizzle/migrations/0015_courier_and_shipment_management_fields.sql",
+    "utf8",
+  );
+  const m0016 = readFileSync(
+    "drizzle/migrations/0016_logistics_write_gateway_security.sql",
+    "utf8",
+  );
+  assert.match(m0015, /couriers_org_display_name_lower_uidx/i);
+  assert.match(m0015, /shipments_org_courier_consignment_lower_uidx/i);
+  assert.match(m0015, /shipments_org_order_single_uidx/i);
+  assert.match(m0015, /shipments_org_idemp_uidx/i);
+
+  const stripped0016 = m0016.replace(/--.*$/gm, "");
+  assert.doesNotMatch(stripped0016, /\bEXECUTE\s+(?!FUNCTION\b|PROCEDURE\b)/i);
+  assert.match(m0016, /couriers_no_delete_trg/i);
+  assert.match(m0016, /shipments_no_delete_trg/i);
+  assert.match(m0016, /couriers_integrity_trg/i);
+  assert.match(m0016, /shipments_integrity_trg/i);
+  assert.match(m0016, /FOR UPDATE/i);
+  assert.match(m0016, /SET search_path = pg_catalog, pg_temp/i);
+  assert.match(m0016, /pg_advisory_xact_lock_shared/i);
+  assert.match(m0016, /clearcod:shipment-idemp:/i);
+});
+
 
 

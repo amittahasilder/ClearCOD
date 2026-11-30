@@ -13,6 +13,7 @@ import type { OrderDetailDto } from "@/server/services/orders";
 interface OrderDetailPanelProps {
   readonly order: OrderDetailDto;
   readonly canWriteOrders: boolean;
+  readonly canWriteShipments?: boolean;
 }
 
 function formatBdtDisplay(decimalBdt: string): string {
@@ -39,6 +40,7 @@ function statusBadgeClass(status: OrderStatus): string {
 export function OrderDetailPanel({
   order: initialOrder,
   canWriteOrders,
+  canWriteShipments = false,
 }: OrderDetailPanelProps) {
   const router = useRouter();
   const [order, setOrder] = useState<OrderDetailDto>(initialOrder);
@@ -167,6 +169,16 @@ export function OrderDetailPanel({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {canWriteShipments &&
+              order.orderStatus === "OPEN" &&
+              order.linkedShipmentsCount === 0 && (
+                <Link
+                  href={`/dashboard/shipments/new?orderId=${encodeURIComponent(order.id)}`}
+                  className="inline-flex items-center rounded-lg bg-[#0B1B34] px-3.5 py-2 text-xs font-medium text-white shadow-xs hover:bg-slate-800"
+                >
+                  + Create Shipment
+                </Link>
+              )}
             {canWriteOrders && order.canEditOrder && (
               <Link
                 href={`/dashboard/orders/${order.id}/edit`}
@@ -305,8 +317,13 @@ export function OrderDetailPanel({
               <tbody className="divide-y divide-slate-200">
                 {order.linkedShipments.map((s) => (
                   <tr key={s.id}>
-                    <td className="px-4 py-3 font-mono font-semibold text-[#0B1B34]">
-                      {s.consignmentId}
+                    <td className="px-4 py-3 font-mono font-semibold text-[#1D4ED8]">
+                      <Link
+                        href={`/dashboard/shipments/${s.id}`}
+                        className="hover:underline"
+                      >
+                        {s.consignmentId}
+                      </Link>
                     </td>
                     <td className="px-4 py-3 text-slate-700">
                       {s.courierDisplayName}

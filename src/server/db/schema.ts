@@ -152,7 +152,9 @@ export const couriers = pgTable(
       .references(() => organizations.id, { onDelete: "restrict" }),
     code: text("code").notNull(),
     displayName: text("display_name").notNull(),
+    merchantAccountRef: text("merchant_account_ref"),
     isActive: boolean("is_active").notNull().default(true),
+    rowVersion: integer("row_version").notNull().default(1),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -166,11 +168,32 @@ export const couriers = pgTable(
       table.organizationId,
       sql`lower(${table.code})`,
     ),
+    uniqueIndex("couriers_org_code_trimmed_lower_uidx").on(
+      table.organizationId,
+      sql`lower(trim(${table.code}))`,
+    ),
+    uniqueIndex("couriers_org_display_name_lower_uidx").on(
+      table.organizationId,
+      sql`lower(trim(${table.displayName}))`,
+    ),
     check("couriers_code_length_chk", sql`length(trim(${table.code})) >= 2`),
+    check(
+      "couriers_code_max_len_chk",
+      sql`length(trim(${table.code})) <= 40`,
+    ),
     check(
       "couriers_display_name_length_chk",
       sql`length(trim(${table.displayName})) >= 2`,
     ),
+    check(
+      "couriers_display_name_max_len_chk",
+      sql`length(trim(${table.displayName})) <= 80`,
+    ),
+    check(
+      "couriers_merchant_ref_len_chk",
+      sql`${table.merchantAccountRef} IS NULL OR length(trim(${table.merchantAccountRef})) BETWEEN 1 AND 80`,
+    ),
+    check("couriers_row_version_chk", sql`${table.rowVersion} >= 1`),
   ],
 );
 
@@ -362,6 +385,11 @@ export const shipments = pgTable(
       .notNull()
       .default(sql`0`),
     note: text("note").notNull().default(""),
+    dataSource: text("data_source").notNull().default("MANUAL"),
+    rowVersion: integer("row_version").notNull().default(1),
+    idempotencyKey: text("idempotency_key"),
+    idempotencyPayloadHash: text("idempotency_payload_hash"),
+    idempotencyResponse: jsonb("idempotency_response"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -376,6 +404,18 @@ export const shipments = pgTable(
       table.courierId,
       table.consignmentId,
     ),
+    uniqueIndex("shipments_org_courier_consignment_lower_uidx").on(
+      table.organizationId,
+      table.courierId,
+      sql`lower(trim(${table.consignmentId}))`,
+    ),
+    // MVP single-shipment-per-order guard preventing duplicate COD expectations
+    uniqueIndex("shipments_org_order_single_uidx")
+      .on(table.organizationId, table.orderId)
+      .where(sql`${table.orderId} IS NOT NULL`),
+    uniqueIndex("shipments_org_idemp_uidx")
+      .on(table.organizationId, table.idempotencyKey)
+      .where(sql`${table.idempotencyKey} IS NOT NULL`),
     foreignKey({
       columns: [table.organizationId, table.orderId],
       foreignColumns: [orders.organizationId, orders.id],
@@ -425,6 +465,24 @@ export const shipments = pgTable(
     check(
       "shipments_consignment_length_chk",
       sql`length(trim(${table.consignmentId})) >= 1`,
+    ),
+    check(
+      "shipments_consignment_max_len_chk",
+      sql`length(trim(${table.consignmentId})) <= 80`,
+    ),
+    check("shipments_note_len_chk", sql`length(${table.note}) <= 500`),
+    check(
+      "shipments_data_source_chk",
+      sql`${table.dataSource} IN ('MANUAL', 'CSV_IMPORT')`,
+    ),
+    check("shipments_row_version_chk", sql`${table.rowVersion} >= 1`),
+    check(
+      "shipments_idemp_key_len_chk",
+      sql`${table.idempotencyKey} IS NULL OR length(trim(${table.idempotencyKey})) BETWEEN 8 AND 128`,
+    ),
+    check(
+      "shipments_idemp_pair_chk",
+      sql`(${table.idempotencyKey} IS NULL AND ${table.idempotencyPayloadHash} IS NULL) OR (${table.idempotencyKey} IS NOT NULL AND length(${table.idempotencyPayloadHash}) = 64)`,
     ),
   ],
 );
