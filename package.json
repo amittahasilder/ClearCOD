@@ -19,6 +19,7 @@
     "test:orders": "node --test tests/integration/orders-management.integration.test.ts",
     "test:shipments": "node --test tests/integration/shipments-couriers.integration.test.ts",
     "test:import-preview": "node --test tests/integration/import-preview.integration.test.ts",
+    "test:import-commit": "node --test tests/integration/import-commit.integration.test.ts",
     "test:csv": "node --test tests/csv-import-parser.test.ts",
     "db:check": "node scripts/db-check.ts",
     "db:verify-role": "node scripts/db-verify-app-role.ts"

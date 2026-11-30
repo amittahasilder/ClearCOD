@@ -6,6 +6,7 @@ import { useMemo, useRef, useState, type DragEvent, type FormEvent } from "react
 import type { ImportRowClassification } from "@/lib/csv/canonical-model";
 import {
   SYNTHETIC_TEST_V1_SAMPLE_CSV,
+  type ImportCommitReceiptDto,
   type ImportPreviewResponseDto,
   type PreviewRowDto,
 } from "@/lib/csv/preview-types";
@@ -74,6 +75,15 @@ export function CsvImportPreviewPanel({
   const [errorDetails, setErrorDetails] = useState<readonly string[]>([]);
   const [preview, setPreview] = useState<ImportPreviewResponseDto | null>(null);
 
+  // Step 08B.2 atomic commit state
+  const [commitModalOpen, setCommitModalOpen] = useState(false);
+  const [commitBusy, setCommitBusy] = useState(false);
+  const [commitError, setCommitError] = useState<string | null>(null);
+  const [commitErrorCode, setCommitErrorCode] = useState<string | null>(null);
+  const [commitReceipt, setCommitReceipt] =
+    useState<ImportCommitReceiptDto | null>(null);
+  const [commitIdempotencyKey, setCommitIdempotencyKey] = useState<string>("");
+
   // Preview table filters & pagination
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [searchQuery, setSearchQuery] = useState("");
@@ -135,11 +145,90 @@ export function CsvImportPreviewPanel({
     setPreview(null);
     setError(null);
     setErrorDetails([]);
+    setCommitModalOpen(false);
+    setCommitError(null);
+    setCommitErrorCode(null);
+    setCommitReceipt(null);
+    setCommitIdempotencyKey("");
     setStatusFilter("ALL");
     setSearchQuery("");
     setPage(1);
     if (fileInputRef.current) {
       fileInputRef.current.value = "";
+    }
+  }
+
+  function generateStableIdempotencyKey(previewFingerprint: string): string {
+    const rand =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID().replace(/-/g, "").slice(0, 16)
+        : Math.random().toString(36).slice(2, 14);
+    return `imp-${previewFingerprint.slice(0, 16)}-${rand}`;
+  }
+
+  async function handleConfirmCommit() {
+    if (
+      commitBusy ||
+      !preview ||
+      !preview.commitEligible ||
+      !preview.confirmationToken ||
+      !selectedFile
+    ) {
+      return;
+    }
+
+    setCommitBusy(true);
+    setCommitError(null);
+    setCommitErrorCode(null);
+
+    const activeKey =
+      commitIdempotencyKey || generateStableIdempotencyKey(preview.previewFingerprint);
+    if (!commitIdempotencyKey) {
+      setCommitIdempotencyKey(activeKey);
+    }
+
+    try {
+      const formData = new FormData();
+      formData.append("file", selectedFile);
+      formData.append("courierId", preview.courier.id);
+      formData.append("adapterId", preview.adapterId);
+      formData.append("confirmationToken", preview.confirmationToken);
+      formData.append("idempotencyKey", activeKey);
+
+      const res = await fetch("/api/imports/commit", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "Idempotency-Key": activeKey,
+        },
+        body: formData,
+      });
+
+      const payload = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        data?: { receipt?: ImportCommitReceiptDto };
+        error?: { code?: string; message?: string };
+      } | null;
+
+      if (!res.ok || !payload?.ok || !payload.data?.receipt) {
+        setCommitError(
+          payload?.error?.message ||
+            "Import commit could not be completed. Please re-run validation preview.",
+        );
+        setCommitErrorCode(payload?.error?.code ?? null);
+        setCommitModalOpen(false);
+        return;
+      }
+
+      setCommitReceipt(payload.data.receipt);
+      setCommitModalOpen(false);
+    } catch {
+      setCommitError(
+        "Unable to reach the server to confirm import. Check Import History before retrying.",
+      );
+      setCommitModalOpen(false);
+    } finally {
+      setCommitBusy(false);
     }
   }
 
@@ -194,6 +283,15 @@ export function CsvImportPreviewPanel({
       }
 
       setPreview(payload.data.preview);
+      setCommitReceipt(null);
+      setCommitError(null);
+      setCommitErrorCode(null);
+      setCommitModalOpen(false);
+      setCommitIdempotencyKey(
+        payload.data.preview.commitEligible
+          ? generateStableIdempotencyKey(payload.data.preview.previewFingerprint)
+          : "",
+      );
       setStatusFilter("ALL");
       setSearchQuery("");
       setPage(1);
@@ -206,37 +304,44 @@ export function CsvImportPreviewPanel({
 
   return (
     <div className="space-y-6">
-      {/* Mandatory Development Test Format & Preview-Only Banner */}
+      {/* Mandatory Development Test Format & Source Evidence Banner */}
       <div
         role="region"
         aria-label="Development format and preview-only notice"
         className="rounded-2xl border border-amber-300 bg-amber-50 p-5 text-xs text-amber-950 shadow-xs"
       >
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="space-y-1">
             <p className="font-semibold uppercase tracking-wider text-amber-900">
-              Development Test Format Only — Preview Mode (Step 08B.1)
+              Development Test Format Only — Preview &amp; Atomic Source Import (Step 08B.2)
             </p>
             <p className="leading-5 text-amber-900">
               <span className="font-semibold">
-                Preview only — no financial records have been created.
+                Development test format only.
               </span>{" "}
-              Only the synthetic test adapter (
-              <span className="font-mono font-semibold">SYNTHETIC_TEST_V1</span>
-              ) is available while real courier settlement CSVs (Pathao,
-              Steadfast, RedX, Paperfly) remain unvalidated.{" "}
               <span className="font-semibold">
-                Import confirmation will be available in Step 08B.2.
-              </span>
+                Imported courier-reported source records are not independently verified settlements or confirmed merchant payments.
+              </span>{" "}
+              Preview only creates zero database rows; confirming an eligible preview atomically stores immutable source evidence using{" "}
+              <span className="font-mono font-semibold">SYNTHETIC_TEST_V1</span>{" "}
+              without modifying existing orders, shipments, settlements, or receipts. Real courier formats (Pathao, Steadfast, RedX, Paperfly) remain NOT VALIDATED.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={handleDownloadSample}
-            className="inline-flex shrink-0 items-center justify-center rounded-lg border border-amber-400 bg-white px-3.5 py-2 text-xs font-semibold text-[#0B1B34] hover:bg-amber-100/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
-          >
-            Download Synthetic CSV Sample
-          </button>
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <Link
+              href="/dashboard/import/history"
+              className="inline-flex items-center justify-center rounded-lg border border-[#0B1B34]/20 bg-[#0B1B34] px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
+            >
+              View Import History
+            </Link>
+            <button
+              type="button"
+              onClick={handleDownloadSample}
+              className="inline-flex items-center justify-center rounded-lg border border-amber-400 bg-white px-3.5 py-2 text-xs font-semibold text-[#0B1B34] hover:bg-amber-100/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
+            >
+              Download Synthetic CSV Sample
+            </button>
+          </div>
         </div>
       </div>
 
@@ -577,15 +682,191 @@ export function CsvImportPreviewPanel({
               </div>
             )}
 
-            <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-700">
-              <p className="font-semibold text-[#0B1B34]">
-                {preview.commitBlockedNotice}
-              </p>
-              <p className="mt-1 text-[11px] text-slate-500">
-                {preview.businessEventDedupeNotice}
-              </p>
+            <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-4 text-xs text-slate-700 space-y-3">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="space-y-1">
+                  <p className="font-semibold text-[#0B1B34]">
+                    {preview.commitBlockedNotice}
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    {preview.businessEventDedupeNotice}
+                  </p>
+                  {preview.commitEligible && preview.confirmationExpiresAt && !commitReceipt && (
+                    <p className="text-[11px] text-emerald-800">
+                      Signed confirmation token ready • Valid until{" "}
+                      <span className="font-mono">
+                        {new Date(preview.confirmationExpiresAt).toLocaleTimeString()}
+                      </span>
+                    </p>
+                  )}
+                </div>
+                {!commitReceipt && (
+                  <button
+                    type="button"
+                    disabled={
+                      !preview.commitEligible ||
+                      !preview.confirmationToken ||
+                      !selectedFile ||
+                      !syntheticPolicy.allowed ||
+                      commitBusy
+                    }
+                    onClick={() => {
+                      setCommitError(null);
+                      setCommitErrorCode(null);
+                      setCommitModalOpen(true);
+                    }}
+                    className="inline-flex shrink-0 items-center justify-center rounded-lg bg-[#0B1B34] px-5 py-2.5 text-xs font-semibold text-white shadow-xs hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
+                  >
+                    {commitBusy ? "Committing Import..." : "Confirm Import"}
+                  </button>
+                )}
+              </div>
+
+              {commitError && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-rose-200 bg-rose-50 p-3.5 text-xs text-rose-900"
+                >
+                  <p className="font-semibold">
+                    Import Blocked{commitErrorCode ? ` (${commitErrorCode})` : ""}
+                  </p>
+                  <p className="mt-1">{commitError}</p>
+                </div>
+              )}
+
+              {commitReceipt && (
+                <div
+                  role="status"
+                  className="rounded-xl border border-emerald-300 bg-emerald-50 p-4 text-xs text-emerald-950 space-y-2.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="font-semibold text-emerald-900">
+                      Import Committed Successfully
+                      {commitReceipt.idempotentReplay ? " (Idempotent Replay)" : ""}
+                    </p>
+                    <Link
+                      href={`/dashboard/import/history/${commitReceipt.importRecordId}`}
+                      className="inline-flex items-center rounded-lg bg-[#1D4ED8] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1E40AF]"
+                    >
+                      Inspect Imported Source Rows
+                    </Link>
+                  </div>
+                  <dl className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                    <div>
+                      <dt className="text-[11px] text-emerald-800">Import Record ID</dt>
+                      <dd className="font-mono text-[11px] break-all">
+                        {commitReceipt.importRecordId}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[11px] text-emerald-800">Saved Rows</dt>
+                      <dd className="font-mono font-semibold">{commitReceipt.rowCount}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-[11px] text-emerald-800">Courier Reported Gross COD</dt>
+                      <dd className="font-mono font-semibold">
+                        {formatNullableBdt(commitReceipt.totalReportedGrossCodBdt)}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[11px] text-emerald-800">Courier Reported Net</dt>
+                      <dd className="font-mono font-semibold">
+                        {formatNullableBdt(commitReceipt.totalReportedNetSettlementBdt)}
+                      </dd>
+                    </div>
+                  </dl>
+                  <p className="text-[11px] text-emerald-900">
+                    {commitReceipt.sourceEvidenceNotice}
+                  </p>
+                </div>
+              )}
             </div>
           </section>
+
+          {/* Explicit Confirmation Dialog */}
+          {commitModalOpen && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="confirm-import-dialog-title"
+              className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B1B34]/60 p-4 backdrop-blur-[1px]"
+            >
+              <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-xl space-y-4">
+                <div>
+                  <p className="text-[11px] font-semibold uppercase tracking-widest text-[#1D4ED8]">
+                    Atomic Source Evidence Commit
+                  </p>
+                  <h3
+                    id="confirm-import-dialog-title"
+                    className="mt-1 text-lg font-semibold text-[#0B1B34]"
+                  >
+                    Confirm CSV Source Import
+                  </h3>
+                </div>
+
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-950 space-y-1">
+                  <p className="font-semibold">Development test format only.</p>
+                  <p>
+                    Imported courier-reported source records are not independently verified
+                    settlements or confirmed merchant payments. Existing orders, shipments,
+                    settlement batches, and receipts will not be modified.
+                  </p>
+                </div>
+
+                <dl className="grid grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs">
+                  <div>
+                    <dt className="text-slate-500">File</dt>
+                    <dd className="mt-0.5 font-mono font-medium text-[#0B1B34] truncate">
+                      {preview.sanitizedFilename}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-slate-500">Courier</dt>
+                    <dd className="mt-0.5 font-medium text-[#0B1B34]">
+                      {preview.courier.displayName} ({preview.courier.code})
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-slate-500">Eligible Matched Rows</dt>
+                    <dd className="mt-0.5 font-mono font-semibold text-[#0B1B34]">
+                      {preview.summary.validMatchedCount} / {preview.summary.totalDataRows}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-slate-500">Courier Reported Net</dt>
+                    <dd className="mt-0.5 font-mono font-semibold text-[#1D4ED8]">
+                      {formatNullableBdt(preview.courierReportedTotals.netSettlementBdt)}
+                    </dd>
+                  </div>
+                </dl>
+
+                <p className="text-[11px] text-slate-500">
+                  The original CSV file will be re-uploaded and re-validated atomically on the
+                  server using your signed 15-minute preview confirmation token. Committed
+                  source evidence is immutable and cannot be deleted.
+                </p>
+
+                <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
+                  <button
+                    type="button"
+                    disabled={commitBusy}
+                    onClick={() => setCommitModalOpen(false)}
+                    className="inline-flex items-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={commitBusy}
+                    onClick={handleConfirmCommit}
+                    className="inline-flex items-center rounded-lg bg-[#1D4ED8] px-5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-[#1E40AF] disabled:opacity-50"
+                  >
+                    {commitBusy ? "Committing Import..." : "Confirm & Save Source Records"}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* Searchable & Paginated Preview Table */}
           <section className="rounded-2xl border border-slate-200 bg-white shadow-xs">

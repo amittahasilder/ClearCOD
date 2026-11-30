@@ -190,11 +190,11 @@ Every response sets:
 
 ---
 
-## 4. Authenticated Read-Only CSV Import Preview Endpoint (Step 08B.1)
+## 4. Authenticated CSV Import Preview, Atomic Commit & History Endpoints (Steps 08B.1–08B.2)
 
 ### `POST /api/imports/preview`
 - **Permission:** `imports:preview` (`OWNER`, `ADMIN`, `FINANCE` ONLY; `403 FORBIDDEN` for `OPERATIONS` and `VIEWER`)
-- **Database Write Guarantee:** **Strictly Read-Only.** Creates or modifies **zero** rows in `orders`, `shipments`, `settlement_batches`, `settlement_items`, `receipts`, `receipt_allocations`, or `import_records`. Import commit (`imports:commit`) is **not** available in Step 08B.1.
+- **Database Write Guarantee:** **Strictly Read-Only.** Creates or modifies **zero** rows in any table.
 - **Required Protection:**
   - Same-origin `Origin` header (`403 INVALID_ORIGIN` on mismatch)
   - Pre-body authentication & `imports:preview` RBAC check BEFORE reading upload bytes
@@ -204,9 +204,35 @@ Every response sets:
   - Per-user per-workspace rate limit: `20` preview requests per `60` seconds (`429 RATE_LIMIT_EXCEEDED` + `Retry-After`)
   - Unsupported HTTP methods (`GET`, `PUT`, `PATCH`, `DELETE`) return `405 METHOD_NOT_ALLOWED` with `Allow: POST`
 - **Adapter & Synthetic Environment Policy (Fail-Closed):**
-  - Real courier adapters (`PATHAO_SETTLEMENT`, `STEADFAST_SETTLEMENT`, `REDX_SETTLEMENT`, `PAPERFLY_SETTLEMENT`) are explicitly unvalidated and return `400 ADAPTER_NOT_VALIDATED`.
+  - Real courier adapters (`PATHAO_SETTLEMENT`, `STEADFAST_SETTLEMENT`, `REDX_SETTLEMENT`, `PAPERFLY_SETTLEMENT`) return `400 ADAPTER_NOT_VALIDATED`.
   - `SYNTHETIC_TEST_V1` is **always** rejected when `NODE_ENV=production` (`403 SYNTHETIC_IMPORT_DISABLED_IN_PRODUCTION`), requires `CLEARCOD_ALLOW_SYNTHETIC_CSV_IMPORT=true` (`403 SYNTHETIC_IMPORT_NOT_ENABLED`), and requires the verified session `organization.id` UUID on the server-side allowlist (`403 WORKSPACE_NOT_APPROVED_FOR_SYNTHETIC_IMPORT`).
-- **File & Parser Guards:**
-  - Rejects forbidden extensions (`.xlsx`, `.xls`, `.zip`, `.exe`, `.pdf`, `.svg`, `.html`, etc. -> `400 UNSUPPORTED_FILE_TYPE`), binary/archive/spreadsheet magic headers (`PK\x03\x04`, OLE2, GZIP, `%PDF`, `MZ`, `ELF`, NUL bytes -> `400 UNSUPPORTED_BINARY_CONTENT`), non-UTF-8 / UTF-16 BOM (`400 UNSUPPORTED_ENCODING`), non-comma delimiters (`400 UNSUPPORTED_DELIMITER`), malformed RFC 4180 CSV (`400 MALFORMED_CSV`), and parser limits (`> 5,000` rows, `> 64` columns, `> 4,096` bytes/cell -> `413 CSV_RESOURCE_LIMIT_EXCEEDED`).
 - **Response (`200 OK`, `Cache-Control: private, no-store`, `Vary: Cookie`):**
-  - Returns `{ ok: true, requestId, data: { preview } }` containing `previewOnly: true`, `commitSupported: false`, `recordsPersistedCount: 0`, `sanitizedFilename`, `fileSha256`, `previewFingerprint`, `summary`, `courierReportedTotals` (exact integer poisha strings + formatted BDT), `merchantExpectedTotals` (`feeScheduleStatus: "NOT_CONFIGURED"`, `expectedNetSettlementPoisha: null`), `businessEventDedupeNotice`, `fileIssues`, and classified `rows[]`.
+  - Returns `{ ok: true, requestId, data: { preview } }` containing `previewOnly: true`, `commitSupported: true`, `commitEligible`, `commitBlockedReason`, `confirmationToken` (15-minute HMAC-SHA256 signed token issued ONLY when `commitEligible === true`), `confirmationExpiresAt`, `recordsPersistedCount: 0`, `sanitizedFilename`, `fileSha256`, `previewFingerprint`, `summary`, `courierReportedTotals`, `merchantExpectedTotals` (`feeScheduleStatus: "NOT_CONFIGURED"`, `expectedNetSettlementPoisha: null`), `fileIssues`, and classified `rows[]`.
+
+### `POST /api/imports/commit`
+- **Permission:** `imports:commit` (`OWNER`, `ADMIN`, `FINANCE` ONLY; `403 FORBIDDEN` for `OPERATIONS` and `VIEWER`)
+- **Required Protection:**
+  - Same-origin `Origin` header (`403 INVALID_ORIGIN`), pre-body `imports:commit` RBAC check, `multipart/form-data` (`415`), streaming `5 MiB + 128 KiB` cap (`413`), rate limit (`10` commits / `60`s -> `429`), unsupported methods -> `405`.
+  - Strict multipart allowlist: ONLY `file` (re-uploaded original CSV), `courierId`, `adapterId`, `confirmationToken`, and `idempotencyKey` (or `Idempotency-Key` header, 8–128 safe chars). Client-submitted normalized rows/totals are strictly rejected (`400`).
+- **Verification & Atomic Persistence:**
+  - Constant-time HMAC-SHA256 signature verification + strict `domainUserId`/`organizationId`/`courierId`/`adapterId` binding (`400 INVALID_CONFIRMATION_TOKEN`, `403 PREVIEW_TOKEN_CONTEXT_MISMATCH`).
+  - Re-parses and re-validates original CSV bytes on the server; enforces exact file SHA-256 match (`400 PREVIEW_FILE_MISMATCH`), non-expired token for new commits (`400 PREVIEW_TOKEN_EXPIRED`), courier/shipment/event freshness (`409 STALE_PREVIEW`), all-or-nothing eligibility, and invokes `public.app_commit_csv_import(...)` (`clearcod_import_definer`).
+  - Atomically writes `import_records`, `import_source_rows`, and `audit_logs` (`CSV_IMPORT_COMMITTED`) with **zero mutations** to `orders`, `shipments`, `settlement_batches`, `settlement_items`, `receipts`, or `receipt_allocations`.
+- **Responses (`Cache-Control: private, no-store`, `Vary: Cookie`):**
+  - `201 Created`: `{ ok: true, requestId, data: { receipt } }` (`idempotentReplay: false`).
+  - `200 OK` + `Idempotency-Replayed: true`: exact actor + payload replay of previously committed `idempotencyKey`.
+  - `409 Conflict`: `IDEMPOTENCY_KEY_CONFLICT`, `DUPLICATE_FILE_SHA256`, `DUPLICATE_BUSINESS_EVENT`, `CONFLICTING_SOURCE_DATA`, `LEGACY_SETTLEMENT_EVENT_CONFLICT`, or `STALE_PREVIEW`.
+
+### `GET /api/imports`
+- **Permission:** `imports:history:read` (`OWNER`, `ADMIN`, `FINANCE` ONLY; `403` for `OPERATIONS` and `VIEWER`)
+- **Query Params:** `page`, `limit` (`<= 100`, default `20`), `courierId` (UUID), `status` (`PENDING|PROCESSED|FAILED|SUPERSEDED`), `dateFrom`/`dateTo`, `search` (filename, adapter ID, SHA-256 prefix), `sortBy` (`createdAt|processedAt|rowCount|filename`), `sortDir`.
+- **Response (`200 OK`, `Cache-Control: private, no-store`):** `{ ok: true, requestId, data: { imports, pagination } }`.
+
+### `GET /api/imports/[id]`
+- **Permission:** `imports:history:read` (`OWNER`, `ADMIN`, `FINANCE` ONLY)
+- **Response:** `200 OK` `{ ok: true, requestId, data: { importRecord } }` for records inside the active tenant, or `404 IMPORT_NOT_FOUND` for unknown/cross-tenant IDs.
+
+### `GET /api/imports/[id]/rows`
+- **Permission:** `imports:history:read` (`OWNER`, `ADMIN`, `FINANCE` ONLY)
+- **Query Params:** `page`, `limit`, `status` (`DISPATCHED|DELIVERED|PARTIAL_DELIVERED|RETURNED|CANCELLED`), `search` (consignment ref or statement ref), `sortBy` (`sourceRowNumber|consignmentRef|settlementDate|netSettlementPoisha`), `sortDir`.
+- **Response:** `200 OK` `{ ok: true, requestId, data: { importRecordId, rows, pagination } }` with exact integer poisha strings + formatted BDT (preserving `null` vs `"0"` and negative nets), or `404 IMPORT_NOT_FOUND` for cross-tenant IDs.

@@ -40,6 +40,7 @@ export interface ExistingSettledEventSnapshot {
   readonly settlementBatchRef: string;
   readonly reportedNetPoisha: bigint | null;
   readonly businessEventKey: string | null;
+  readonly normalizedPayloadHash?: string | null;
 }
 
 export interface OfflineImportPipelineInput {
@@ -283,16 +284,23 @@ export function classifyAndMatchNormalizedRows(options: {
     // 3. Detect cross-file duplicate business events OR conflicting re-statements
     if (row.businessEventKey && settledByEventKey.has(row.businessEventKey)) {
       const priorEvent = settledByEventKey.get(row.businessEventKey)!;
+      const sameNet =
+        priorEvent.reportedNetPoisha !== null &&
+        priorEvent.reportedNetPoisha === row.courierReported.netSettlementPoisha;
       results.push({
         row,
-        classification: "DUPLICATE_EXISTING_EVENT",
+        classification: sameNet
+          ? "DUPLICATE_EXISTING_EVENT"
+          : "CONFLICTING_SOURCE_DATA",
         matchedShipmentId: priorEvent.shipmentId,
         matchedOrderId: null,
         matchedOrderExpectedCodPoisha: null,
         conflictingExistingBatchRef: priorEvent.settlementBatchRef,
         requiresManualReview: true,
         matchNotes: [
-          `Business event already settled in batch "${priorEvent.settlementBatchRef}".`,
+          sameNet
+            ? `Business event already imported/settled in "${priorEvent.settlementBatchRef}".`
+            : `Business event already imported/settled in "${priorEvent.settlementBatchRef}" with DIFFERENT financial values; conflicting source data blocked.`,
         ],
       });
       continue;

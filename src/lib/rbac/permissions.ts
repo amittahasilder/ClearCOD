@@ -32,16 +32,17 @@ export type EnforcedPermission =
   | "receipts:read"
   | "reports:financial:read"
   | "receipts:allocate"
-  | "imports:preview";
+  | "imports:preview"
+  | "imports:commit"
+  | "imports:history:read";
 
 /**
  * Reserved financial write permissions kept inactive until their dedicated
- * creation/import commit milestones (Step 08B.2+).
+ * creation/reconciliation milestones (Step 09A+).
  */
 export type FutureReservedPermission =
   | "settlements:write"
-  | "receipts:write"
-  | "imports:commit";
+  | "receipts:write";
 
 export type Permission = EnforcedPermission | FutureReservedPermission;
 
@@ -62,12 +63,13 @@ export const ENFORCED_PERMISSIONS: readonly EnforcedPermission[] = [
   "reports:financial:read",
   "receipts:allocate",
   "imports:preview",
+  "imports:commit",
+  "imports:history:read",
 ] as const;
 
 export const FUTURE_RESERVED_PERMISSIONS: readonly FutureReservedPermission[] = [
   "settlements:write",
   "receipts:write",
-  "imports:commit",
 ] as const;
 
 /**
@@ -103,6 +105,7 @@ export const ROLE_PERMISSION_ALLOWLIST: Readonly<
     "reports:financial:read",
     "imports:preview",
     "imports:commit",
+    "imports:history:read",
   ],
   ADMIN: [
     "workspace:read",
@@ -121,6 +124,7 @@ export const ROLE_PERMISSION_ALLOWLIST: Readonly<
     "reports:financial:read",
     "imports:preview",
     "imports:commit",
+    "imports:history:read",
   ],
   FINANCE: [
     "workspace:read",
@@ -135,6 +139,7 @@ export const ROLE_PERMISSION_ALLOWLIST: Readonly<
     "reports:financial:read",
     "imports:preview",
     "imports:commit",
+    "imports:history:read",
   ],
   OPERATIONS: [
     "workspace:read",

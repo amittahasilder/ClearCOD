@@ -12,6 +12,7 @@ const ALL_APP_TABLES = [
   "organization_memberships",
   "couriers",
   "import_records",
+  "import_source_rows",
   "orders",
   "shipments",
   "settlement_batches",
@@ -218,6 +219,11 @@ async function main(): Promise<void> {
         client,
         "Cannot mutate financial orders table (INSERT denied)",
         "INSERT INTO public.orders (organization_id, external_order_ref, order_date, expected_cod_poisha) VALUES (gen_random_uuid(), 'DENY-1', '2026-11-28', 1000)",
+      ),
+      await runNegativeTest(
+        client,
+        "Cannot directly insert into import_source_rows (INSERT denied)",
+        "INSERT INTO public.import_source_rows (organization_id, import_record_id, courier_id, matched_shipment_id, imported_by_user_id, adapter_id, adapter_version, source_row_number, statement_ref, consignment_ref, reported_status, status_date, settlement_date, courier_reported_gross_cod_poisha, courier_reported_delivery_fee_poisha, courier_reported_return_fee_poisha, courier_reported_net_settlement_poisha, business_event_key, normalized_payload_hash) VALUES (gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 'SYNTHETIC_TEST_V1', '1.0.0', 2, 'S1', 'C1', 'DELIVERED', '2026-11-28', '2026-11-29', 1000, 60, 0, 940, repeat('a', 64), repeat('b', 64))",
       ),
       await runNegativeTest(
         client,

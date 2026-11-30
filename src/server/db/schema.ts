@@ -215,6 +215,14 @@ export const importRecords = pgTable(
     rowCount: integer("row_count").notNull().default(0),
     status: text("status").notNull().default("PENDING"),
     errorSummary: text("error_summary"),
+    adapterId: text("adapter_id"),
+    adapterVersion: text("adapter_version"),
+    previewFingerprint: char("preview_fingerprint", { length: 64 }),
+    byteSize: integer("byte_size"),
+    idempotencyKey: text("idempotency_key"),
+    idempotencyActorUserId: uuid("idempotency_actor_user_id"),
+    idempotencyPayloadHash: char("idempotency_payload_hash", { length: 64 }),
+    idempotencyResponse: jsonb("idempotency_response"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -232,6 +240,14 @@ export const importRecords = pgTable(
       name: "import_records_org_uploader_fk",
     }).onDelete("restrict"),
     foreignKey({
+      columns: [table.organizationId, table.idempotencyActorUserId],
+      foreignColumns: [
+        organizationMemberships.organizationId,
+        organizationMemberships.userId,
+      ],
+      name: "import_records_org_idemp_actor_fk",
+    }).onDelete("restrict"),
+    foreignKey({
       columns: [table.organizationId, table.courierId],
       foreignColumns: [couriers.organizationId, couriers.id],
       name: "import_records_org_courier_fk",
@@ -240,8 +256,16 @@ export const importRecords = pgTable(
     uniqueIndex("import_records_dedupe_uidx")
       .on(table.organizationId, table.importType, table.fileSha256)
       .where(sql`${table.status} IN ('PENDING', 'PROCESSED')`),
+    uniqueIndex("import_records_org_type_idemp_uidx")
+      .on(table.organizationId, table.importType, table.idempotencyKey)
+      .where(sql`${table.idempotencyKey} IS NOT NULL`),
     index("import_records_org_created_idx").on(
       table.organizationId,
+      table.createdAt,
+    ),
+    index("import_records_org_courier_created_idx").on(
+      table.organizationId,
+      table.courierId,
       table.createdAt,
     ),
     check(
@@ -260,6 +284,30 @@ export const importRecords = pgTable(
     check(
       "import_records_filename_length_chk",
       sql`length(trim(${table.originalFilename})) >= 1`,
+    ),
+    check(
+      "import_records_adapter_id_len_chk",
+      sql`${table.adapterId} IS NULL OR length(trim(${table.adapterId})) BETWEEN 1 AND 64`,
+    ),
+    check(
+      "import_records_adapter_version_len_chk",
+      sql`${table.adapterVersion} IS NULL OR length(trim(${table.adapterVersion})) BETWEEN 1 AND 32`,
+    ),
+    check(
+      "import_records_preview_fp_fmt_chk",
+      sql`${table.previewFingerprint} IS NULL OR ${table.previewFingerprint} ~ '^[a-f0-9]{64}$'`,
+    ),
+    check(
+      "import_records_byte_size_non_neg_chk",
+      sql`${table.byteSize} IS NULL OR ${table.byteSize} >= 0`,
+    ),
+    check(
+      "import_records_idemp_key_fmt_chk",
+      sql`${table.idempotencyKey} IS NULL OR (length(trim(${table.idempotencyKey})) BETWEEN 8 AND 128 AND ${table.idempotencyKey} ~ '^[A-Za-z0-9._:-]+$')`,
+    ),
+    check(
+      "import_records_idemp_triple_chk",
+      sql`(${table.idempotencyKey} IS NULL AND ${table.idempotencyActorUserId} IS NULL AND ${table.idempotencyPayloadHash} IS NULL) OR (${table.idempotencyKey} IS NOT NULL AND ${table.idempotencyActorUserId} IS NOT NULL AND ${table.idempotencyPayloadHash} ~ '^[a-f0-9]{64}$')`,
     ),
   ],
 );
@@ -914,6 +962,181 @@ export const organizationInvitations = pgTable(
     check(
       "organization_invitations_revoked_chk",
       sql`(${table.status} = 'REVOKED' AND ${table.revokedAt} IS NOT NULL) OR (${table.status} <> 'REVOKED' AND ${table.revokedAt} IS NULL)`,
+    ),
+  ],
+);
+
+// ---------------------------------------------------------------------------
+// 14. import_source_rows (immutable courier-reported CSV source evidence)
+// ---------------------------------------------------------------------------
+export const importSourceRows = pgTable(
+  "import_source_rows",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id, { onDelete: "restrict" }),
+    importRecordId: uuid("import_record_id").notNull(),
+    courierId: uuid("courier_id").notNull(),
+    matchedShipmentId: uuid("matched_shipment_id").notNull(),
+    importedByUserId: uuid("imported_by_user_id").notNull(),
+    adapterId: text("adapter_id").notNull(),
+    adapterVersion: text("adapter_version").notNull(),
+    sourceRowNumber: integer("source_row_number").notNull(),
+    statementRef: text("statement_ref").notNull(),
+    consignmentRef: text("consignment_ref").notNull(),
+    merchantAccountRef: text("merchant_account_ref"),
+    reportedStatus: text("reported_status").notNull(),
+    statusDate: date("status_date", { mode: "string" }).notNull(),
+    settlementDate: date("settlement_date", { mode: "string" }).notNull(),
+    periodStart: date("period_start", { mode: "string" }),
+    periodEnd: date("period_end", { mode: "string" }),
+    currencyCode: char("currency_code", { length: 3 }).notNull().default("BDT"),
+    courierReportedGrossCodPoisha: bigint("courier_reported_gross_cod_poisha", {
+      mode: "bigint",
+    }).notNull(),
+    courierReportedDeliveryFeePoisha: bigint(
+      "courier_reported_delivery_fee_poisha",
+      { mode: "bigint" },
+    ).notNull(),
+    courierReportedReturnFeePoisha: bigint(
+      "courier_reported_return_fee_poisha",
+      { mode: "bigint" },
+    ).notNull(),
+    courierReportedOtherFeePoisha: bigint("courier_reported_other_fee_poisha", {
+      mode: "bigint",
+    }),
+    courierReportedAdjustmentPoisha: bigint(
+      "courier_reported_adjustment_poisha",
+      { mode: "bigint" },
+    ),
+    courierReportedNetSettlementPoisha: bigint(
+      "courier_reported_net_settlement_poisha",
+      { mode: "bigint" },
+    ).notNull(),
+    businessEventKey: char("business_event_key", { length: 64 }).notNull(),
+    normalizedPayloadHash: char("normalized_payload_hash", {
+      length: 64,
+    }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    unique("import_source_rows_org_id_uq").on(table.organizationId, table.id),
+    unique("import_source_rows_org_import_rownum_uq").on(
+      table.organizationId,
+      table.importRecordId,
+      table.sourceRowNumber,
+    ),
+    unique("import_source_rows_org_import_shipment_uq").on(
+      table.organizationId,
+      table.importRecordId,
+      table.matchedShipmentId,
+    ),
+    unique("import_source_rows_org_courier_event_uq").on(
+      table.organizationId,
+      table.courierId,
+      table.businessEventKey,
+    ),
+    foreignKey({
+      columns: [table.organizationId, table.importRecordId],
+      foreignColumns: [importRecords.organizationId, importRecords.id],
+      name: "import_source_rows_org_import_fk",
+    }).onDelete("restrict"),
+    foreignKey({
+      columns: [table.organizationId, table.courierId],
+      foreignColumns: [couriers.organizationId, couriers.id],
+      name: "import_source_rows_org_courier_fk",
+    }).onDelete("restrict"),
+    foreignKey({
+      columns: [table.organizationId, table.matchedShipmentId],
+      foreignColumns: [shipments.organizationId, shipments.id],
+      name: "import_source_rows_org_shipment_fk",
+    }).onDelete("restrict"),
+    foreignKey({
+      columns: [table.organizationId, table.importedByUserId],
+      foreignColumns: [
+        organizationMemberships.organizationId,
+        organizationMemberships.userId,
+      ],
+      name: "import_source_rows_org_importer_fk",
+    }).onDelete("restrict"),
+    index("import_source_rows_org_import_row_idx").on(
+      table.organizationId,
+      table.importRecordId,
+      table.sourceRowNumber,
+    ),
+    index("import_source_rows_org_courier_shipment_idx").on(
+      table.organizationId,
+      table.courierId,
+      table.matchedShipmentId,
+    ),
+    index("import_source_rows_org_courier_consignment_lower_idx").on(
+      table.organizationId,
+      table.courierId,
+      sql`lower(trim(${table.consignmentRef}))`,
+    ),
+    index("import_source_rows_org_created_idx").on(
+      table.organizationId,
+      table.createdAt,
+    ),
+    check(
+      "import_source_rows_adapter_id_len_chk",
+      sql`length(trim(${table.adapterId})) BETWEEN 1 AND 64`,
+    ),
+    check(
+      "import_source_rows_adapter_ver_len_chk",
+      sql`length(trim(${table.adapterVersion})) BETWEEN 1 AND 32`,
+    ),
+    check("import_source_rows_rownum_chk", sql`${table.sourceRowNumber} >= 2`),
+    check(
+      "import_source_rows_statement_len_chk",
+      sql`length(trim(${table.statementRef})) BETWEEN 1 AND 80`,
+    ),
+    check(
+      "import_source_rows_consignment_len_chk",
+      sql`length(trim(${table.consignmentRef})) BETWEEN 1 AND 80`,
+    ),
+    check(
+      "import_source_rows_merchant_ref_len_chk",
+      sql`${table.merchantAccountRef} IS NULL OR length(trim(${table.merchantAccountRef})) BETWEEN 1 AND 80`,
+    ),
+    check(
+      "import_source_rows_status_chk",
+      sql`${table.reportedStatus} IN ('DISPATCHED', 'DELIVERED', 'PARTIAL_DELIVERED', 'RETURNED', 'CANCELLED')`,
+    ),
+    check(
+      "import_source_rows_period_order_chk",
+      sql`${table.periodStart} IS NULL OR ${table.periodEnd} IS NULL OR ${table.periodEnd} >= ${table.periodStart}`,
+    ),
+    check(
+      "import_source_rows_currency_bdt_chk",
+      sql`${table.currencyCode} = 'BDT'`,
+    ),
+    check(
+      "import_source_rows_gross_non_neg_chk",
+      sql`${table.courierReportedGrossCodPoisha} >= 0`,
+    ),
+    check(
+      "import_source_rows_delivery_non_neg_chk",
+      sql`${table.courierReportedDeliveryFeePoisha} >= 0`,
+    ),
+    check(
+      "import_source_rows_return_non_neg_chk",
+      sql`${table.courierReportedReturnFeePoisha} >= 0`,
+    ),
+    check(
+      "import_source_rows_other_non_neg_chk",
+      sql`${table.courierReportedOtherFeePoisha} IS NULL OR ${table.courierReportedOtherFeePoisha} >= 0`,
+    ),
+    check(
+      "import_source_rows_event_key_fmt_chk",
+      sql`${table.businessEventKey} ~ '^[a-f0-9]{64}$'`,
+    ),
+    check(
+      "import_source_rows_payload_hash_fmt_chk",
+      sql`${table.normalizedPayloadHash} ~ '^[a-f0-9]{64}$'`,
     ),
   ],
 );

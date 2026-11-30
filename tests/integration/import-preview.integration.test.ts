@@ -609,7 +609,7 @@ describe("ClearCOD Step 08B.1 — Live CSV Import Preview, Security, Matching & 
 
       const preview = (res.json!.data as { preview: Record<string, unknown> }).preview;
       assert.equal(preview.previewOnly, true);
-      assert.equal(preview.commitSupported, false);
+      assert.equal(preview.commitSupported, true);
       assert.equal(preview.recordsPersistedCount, 0);
     }
 
@@ -763,9 +763,9 @@ describe("ClearCOD Step 08B.1 — Live CSV Import Preview, Security, Matching & 
 
     assert.equal(preview.sanitizedFilename, "live-test.csv");
     assert.equal(preview.previewOnly, true);
-    assert.equal(preview.commitSupported, false);
+    assert.equal(preview.commitSupported, true);
     assert.equal(preview.recordsPersistedCount, 0);
-    assert.match(preview.businessEventDedupeNotice, /Step 08B\.2/i);
+    assert.match(preview.businessEventDedupeNotice, /business_event_key/i);
 
     assert.equal(preview.summary.totalDataRows, 8);
     assert.equal(preview.summary.validMatchedCount, 3);

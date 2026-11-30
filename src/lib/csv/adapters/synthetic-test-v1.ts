@@ -3,8 +3,8 @@ import type {
   CanonicalShipmentStatus,
   CsvValidationIssue,
 } from "../canonical-model.ts";
+import { computeCanonicalBusinessEventKey } from "../event-identity.ts";
 import {
-  computeBufferSha256,
   isFormulaLikeUntrustedValue,
   parseCsvMonetaryBdtToPoisha,
   parseStrictIsoDate,
@@ -472,12 +472,17 @@ export const syntheticTestV1Adapter: CourierCsvAdapter = {
       }
     }
 
-    // Deterministic business event key (independent of source file SHA-256)
+    // Deterministic canonical business event key (independent of source filename, row order, or file SHA-256)
     const businessEventKey =
-      consignmentRef && statementRef
-        ? computeBufferSha256(
-            `${statementRef.toLowerCase()}|${consignmentRef.toLowerCase()}|${reportedStatus ?? ""}|${settlementDate ?? ""}`,
-          )
+      consignmentRef && statementRef && reportedStatus && settlementDate
+        ? computeCanonicalBusinessEventKey({
+            adapterId: this.adapterId,
+            effectiveMerchantAccountRef: merchantAccountRef,
+            statementRef,
+            consignmentRef,
+            reportedStatus,
+            settlementDate,
+          })
         : null;
 
     return {

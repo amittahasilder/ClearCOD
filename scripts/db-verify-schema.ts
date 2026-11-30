@@ -10,6 +10,7 @@ const EXPECTED_TABLES = [
   "organization_invitations",
   "couriers",
   "import_records",
+  "import_source_rows",
   "orders",
   "shipments",
   "settlement_batches",

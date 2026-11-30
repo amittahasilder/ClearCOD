@@ -1,8 +1,8 @@
 # ClearCOD — Role-Based Access Control (RBAC) Architecture
 
-**Milestones:** Step 06D (Team & RBAC), Step 07B (Core Business APIs & Receipt Allocation), Step 07C (Orders Management), Step 07D (Couriers & Shipments Management), Step 08B.1 (CSV Import Preview)  
+**Milestones:** Step 06D (Team & RBAC), Step 07B (Core Business APIs & Receipt Allocation), Step 07C (Orders Management), Step 07D (Couriers & Shipments Management), Step 08B.1–08B.2 (CSV Import Preview, Atomic Commit & Import History)  
 **Target Environment:** Isolated Development Branch (`dev-migration-test`, Neon PostgreSQL 18.7)  
-**Source of Truth:** `src/lib/rbac/permissions.ts`, `src/server/services/organization-context.ts`, `src/server/services/team-management.ts`, `src/server/services/orders.ts`, `src/server/services/couriers.ts`, `src/server/services/shipments.ts`, `src/server/services/import-preview.ts`, `drizzle/migrations/0007_team_management_security.sql`, `0011_permission_sync_hardening.sql`, `0014_orders_write_gateway_security.sql`, `0016_logistics_write_gateway_security.sql`
+**Source of Truth:** `src/lib/rbac/permissions.ts`, `src/server/services/organization-context.ts`, `src/server/services/team-management.ts`, `src/server/services/orders.ts`, `src/server/services/couriers.ts`, `src/server/services/shipments.ts`, `src/server/services/import-preview.ts`, `src/server/services/import-commit.ts`, `src/server/services/import-history.ts`, `drizzle/migrations/0007_team_management_security.sql`, `0011_permission_sync_hardening.sql`, `0014_orders_write_gateway_security.sql`, `0016_logistics_write_gateway_security.sql`, `0018_import_write_gateway_security.sql`
 
 ---
 
@@ -21,7 +21,7 @@ ClearCOD uses a **deny-by-default, server-enforced, tenant-scoped RBAC model** b
 
 ClearCOD defines five organization roles (`OWNER`, `ADMIN`, `FINANCE`, `OPERATIONS`, `VIEWER`).
 
-### 2.1 Currently Enforced Permissions (Steps 06D–08B.1)
+### 2.1 Currently Enforced Permissions (Steps 06D–08B.2)
 
 These permissions are actively enforced today across server pages, API route handlers, and PostgreSQL `SECURITY DEFINER` routines:
 
@@ -41,7 +41,9 @@ These permissions are actively enforced today across server pages, API route han
 | `settlements:read` | Allow | Allow | Allow | Deny | Allow | `GET /api/settlements` |
 | `receipts:read` | Allow | Allow | Allow | Deny | Allow | `GET /api/receipts`, `GET /api/receipt-allocations` |
 | `receipts:allocate` | Allow | Allow | Allow | Deny | Deny | `POST /api/receipt-allocations`, `app_allocate_receipt_to_batch()` |
-| `imports:preview` | Allow | Allow | Allow | Deny | Deny | `/dashboard/import`, `POST /api/imports/preview` (read-only CSV validation & live matching preview; zero DB writes) |
+| `imports:preview` | Allow | Allow | Allow | Deny | Deny | `/dashboard/import`, `POST /api/imports/preview` (read-only CSV validation & signed confirmation token issuance) |
+| `imports:commit` | Allow | Allow | Allow | Deny | Deny | `POST /api/imports/commit`, `app_commit_csv_import()` (`clearcod_import_definer`, atomic source record commit) |
+| `imports:history:read` | Allow | Allow | Allow | Deny | Deny | `/dashboard/import/history`, `/dashboard/import/history/[id]`, `GET /api/imports`, `GET /api/imports/[id]`, `GET /api/imports/[id]/rows` |
 | `reports:financial:read` | Allow | Allow | Allow | Deny | Allow | `GET /api/dashboard/summary` financial block & live `/dashboard` financial KPIs |
 
 ### 2.2 Future Reserved Permissions (Upcoming Milestones)
@@ -50,8 +52,7 @@ These permissions remain reserved in `src/lib/rbac/permissions.ts` (`FutureReser
 
 | Reserved Permission | OWNER | ADMIN | FINANCE | OPERATIONS | VIEWER | Planned Module |
 | --- | :---: | :---: | :---: | :---: | :---: | --- |
-| `imports:commit` | Reserved | Reserved | Reserved | Deny | Deny | Step 08B.2 idempotent settlement CSV import commit |
-| `settlements:write` | Reserved | Reserved | Reserved | Deny | Deny | Settlement batch imports & reconciliation |
+| `settlements:write` | Reserved | Reserved | Reserved | Deny | Deny | Settlement batch creation & reconciliation |
 | `receipts:write` | Reserved | Reserved | Reserved | Deny | Deny | Bank receipt recording & reversals |
 
 > **Important Distinction:** `OPERATIONS` can manage orders (`orders:write`) and shipments (`shipments:write`) and read couriers (`couriers:read`), but is strictly excluded from `couriers:write`, `settlements:*`, `receipts:*`, and `reports:financial:read`. `FINANCE` can read couriers/orders/shipments and allocate receipts (`receipts:allocate`), but is strictly excluded from `couriers:write`, `orders:write`, `shipments:write`, and all `team:*` controls. `VIEWER` has zero write permissions anywhere.
@@ -104,18 +105,19 @@ Enforced inside PostgreSQL (`public.app_manage_organization_member`) under trans
 
 ---
 
-## 5. Nine-Role PostgreSQL Privilege Separation
+## 5. Ten-Role PostgreSQL Privilege Separation
 
 | PostgreSQL Role | Login | Purpose & Exact Boundaries |
 | --- | :---: | --- |
 | `clearcod_owner` | Yes (Migration Only) | Schema migrations & DDL via `.env.migration.local`. Never used by Next.js runtime. |
 | `clearcod_auth` | Yes (Runtime Auth) | `auth.*` schema only (Better Auth). Zero privileges on `public.*`. |
-| `clearcod_app` | Yes (Runtime App) | `SELECT`-only on the 12 `FORCE RLS` tenant tables + `EXECUTE` on explicitly granted identity (2), onboarding (3), team (8), receipt-allocation (1), order-management (3), and courier/shipment logistics (6) `SECURITY DEFINER` functions. Zero direct table writes. Zero access to `public.users`, `auth.*`, or `drizzle.*`. |
+| `clearcod_app` | Yes (Runtime App) | `SELECT`-only on the 13 `FORCE RLS` tenant tables (including `import_source_rows`) + `EXECUTE` on explicitly granted identity (2), onboarding (3), team (8), receipt-allocation (1), order-management (3), courier/shipment logistics (6), and atomic CSV import (1) `SECURITY DEFINER` functions. Zero direct table writes. Zero access to `public.users`, `auth.*`, or `drizzle.*`. |
 | `clearcod_identity_definer` | `NOLOGIN` | Owns 2 identity mapping functions (`public.users` only). `NOSUPERUSER`, `NOBYPASSRLS`. |
 | `clearcod_org_onboarding_definer` | `NOLOGIN` | Owns 3 onboarding/membership lookup functions. `NOSUPERUSER`, `NOBYPASSRLS`. |
 | `clearcod_team_definer` | `NOLOGIN` | Owns 8 team/invitation functions + narrowly scoped `team_definer_invitation_by_token_hash` SELECT policy. `NOSUPERUSER`, `NOBYPASSRLS`. |
 | `clearcod_financial_definer` | `NOLOGIN` | Owns `app_allocate_receipt_to_batch` (`OWNER`/`ADMIN`/`FINANCE` only, idempotent, advisory-locked against `clearcod:org-team:<org>`). `NOSUPERUSER`, `NOBYPASSRLS`. |
 | `clearcod_order_definer` | `NOLOGIN` | Owns `enforce_order_mutation_integrity` (trigger) and `app_create_order`, `app_update_order`, `app_cancel_order` (`OWNER`/`ADMIN`/`OPERATIONS` only, idempotent, row-version locked, advisory-locked against `clearcod:org-team:<org>`). `NOSUPERUSER`, `NOBYPASSRLS`. |
 | `clearcod_logistics_definer` | `NOLOGIN` | Owns `enforce_courier_mutation_integrity` & `enforce_shipment_mutation_integrity` (triggers) plus 6 courier/shipment gateways (`OWNER`/`ADMIN` for couriers; `OWNER`/`ADMIN`/`OPERATIONS` for shipments, `FOR UPDATE` locks on `orders`/`couriers`/`shipments`). `NOSUPERUSER`, `NOBYPASSRLS`. |
+| `clearcod_import_definer` | `NOLOGIN` | Owns `enforce_import_record_immutability`, `prevent_import_source_row_mutation` (triggers) and `app_commit_csv_import` (`OWNER`/`ADMIN`/`FINANCE` only, actor-bound durable idempotency, `FOR SHARE` courier/shipment freshness locks, `clearcod:org-team:<org>` shared lock, append-only INSERT into `import_records`/`import_source_rows`/`audit_logs` only). `NOSUPERUSER`, `NOBYPASSRLS`. |
 
 All `SECURITY DEFINER` functions declare `SET search_path = pg_catalog, pg_temp`, use static parameterized SQL (zero dynamic `EXECUTE`), and have `REVOKE ALL ON FUNCTION ... FROM PUBLIC` and `FROM clearcod_auth`.

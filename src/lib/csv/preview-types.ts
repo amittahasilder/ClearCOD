@@ -214,9 +214,19 @@ export interface PreviewMerchantExpectedTotalsDto {
   readonly explanation: string;
 }
 
+export const IMPORT_IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9._:-]{8,128}$/;
+
+export function isValidImportIdempotencyKey(value: string): boolean {
+  return IMPORT_IDEMPOTENCY_KEY_PATTERN.test(value.trim());
+}
+
 export interface ImportPreviewResponseDto {
   readonly previewOnly: true;
-  readonly commitSupported: false;
+  readonly commitSupported: true;
+  readonly commitEligible: boolean;
+  readonly commitBlockedReason: string | null;
+  readonly confirmationToken: string | null;
+  readonly confirmationExpiresAt: string | null;
   readonly recordsPersistedCount: 0;
   readonly developmentTestFormatNotice: string;
   readonly commitBlockedNotice: string;
@@ -235,10 +245,83 @@ export interface ImportPreviewResponseDto {
     readonly displayName: string;
     readonly merchantAccountRef: string | null;
     readonly isActive: boolean;
+    readonly rowVersion: number;
   };
   readonly summary: ImportPreviewSummary;
   readonly courierReportedTotals: PreviewCourierReportedTotalsDto;
   readonly merchantExpectedTotals: PreviewMerchantExpectedTotalsDto;
   readonly fileIssues: readonly CsvValidationIssue[];
   readonly rows: readonly PreviewRowDto[];
+}
+
+export interface ImportCommitReceiptDto {
+  readonly importRecordId: string;
+  readonly auditLogId: string;
+  readonly courierId: string;
+  readonly courierCode: string;
+  readonly courierDisplayName: string;
+  readonly adapterId: string;
+  readonly adapterVersion: string;
+  readonly sanitizedFilename: string;
+  readonly fileSha256: string;
+  readonly previewFingerprint: string;
+  readonly rowCount: number;
+  readonly totalReportedGrossCodPoisha: string;
+  readonly totalReportedGrossCodBdt: string;
+  readonly totalReportedNetSettlementPoisha: string;
+  readonly totalReportedNetSettlementBdt: string;
+  readonly processedAt: string;
+  readonly idempotentReplay: boolean;
+  readonly sourceEvidenceNotice: string;
+}
+
+export interface ImportHistoryItemDto {
+  readonly id: string;
+  readonly importType: string;
+  readonly status: string;
+  readonly sanitizedFilename: string;
+  readonly fileSha256: string;
+  readonly byteSize: number | null;
+  readonly adapterId: string | null;
+  readonly adapterVersion: string | null;
+  readonly previewFingerprint: string | null;
+  readonly rowCount: number;
+  readonly courier: {
+    readonly id: string;
+    readonly code: string;
+    readonly displayName: string;
+  } | null;
+  readonly uploadedByUserId: string;
+  readonly totalReportedGrossCodPoisha: string | null;
+  readonly totalReportedGrossCodBdt: string | null;
+  readonly totalReportedNetSettlementPoisha: string | null;
+  readonly totalReportedNetSettlementBdt: string | null;
+  readonly createdAt: string;
+  readonly processedAt: string | null;
+}
+
+export interface ImportSourceRowDto {
+  readonly id: string;
+  readonly importRecordId: string;
+  readonly sourceRowNumber: number;
+  readonly statementRef: string;
+  readonly consignmentRef: string;
+  readonly merchantAccountRef: string | null;
+  readonly reportedStatus: string;
+  readonly statusDate: string;
+  readonly settlementDate: string;
+  readonly periodStart: string | null;
+  readonly periodEnd: string | null;
+  readonly currencyCode: string;
+  readonly courierReported: PreviewCourierReportedAmountsDto;
+  readonly matchedShipmentId: string;
+  readonly matchedShipmentStatus: string | null;
+  readonly matchedOrderId: string | null;
+  readonly matchedOrderExpectedCodPoisha: string | null;
+  readonly matchedOrderExpectedCodBdt: string | null;
+  readonly adapterId: string;
+  readonly adapterVersion: string;
+  readonly businessEventKey: string;
+  readonly normalizedPayloadHash: string;
+  readonly createdAt: string;
 }

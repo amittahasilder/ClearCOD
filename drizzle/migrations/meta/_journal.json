@@ -120,6 +120,20 @@
       "when": 1795952050000,
       "tag": "0016_logistics_write_gateway_security",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1795968000000,
+      "tag": "0017_durable_import_source_records",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1795968060000,
+      "tag": "0018_import_write_gateway_security",
+      "breakpoints": true
     }
   ]
 }

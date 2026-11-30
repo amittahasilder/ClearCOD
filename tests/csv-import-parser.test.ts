@@ -12,6 +12,12 @@ import {
   type ExistingSettledEventSnapshot,
 } from "../src/lib/csv/matching.ts";
 import {
+  computeCanonicalBusinessEventKey,
+  computeCommitIdempotencyPayloadHash,
+  computeNormalizedRowPayloadHash,
+  computeShipmentsStateDigest,
+} from "../src/lib/csv/event-identity.ts";
+import {
   computeBufferSha256,
   parseCsvMonetaryBdtToPoisha,
   parseCsvOffline,
@@ -19,6 +25,7 @@ import {
   sanitizeCsvExportCell,
 } from "../src/lib/csv/parser.ts";
 import {
+  isValidImportIdempotencyKey,
   sanitizeUploadedFilename,
   validateUploadedCsvFile,
 } from "../src/lib/csv/preview-types.ts";
@@ -28,6 +35,12 @@ import {
   roleHasPermission,
 } from "../src/lib/rbac/permissions.ts";
 import { evaluateSyntheticImportPolicy } from "../src/server/services/import-preview-policy.ts";
+import {
+  PREVIEW_CONFIRMATION_TTL_SECONDS,
+  resolveImportPreviewSigningKey,
+  signImportPreviewToken,
+  verifyImportPreviewToken,
+} from "../src/server/services/import-preview-token.ts";
 
 const ORG_A = "11111111-1111-4111-8111-111111111111";
 const ORG_B = "22222222-2222-4222-8222-222222222222";
@@ -642,15 +655,21 @@ test("CSV-7: handles quoted multiline fields, rejects invalid UTF-8 and disguise
   }
 });
 
-test("CSV-8: enforces Step 08B.1 RBAC boundaries (imports:preview active, imports:commit reserved) and fail-closed server synthetic policy", () => {
-  // RBAC matrix for imports:preview
+test("CSV-8: enforces Step 08B.2 RBAC boundaries (imports:preview, imports:commit, imports:history:read active) and fail-closed server synthetic policy", () => {
+  // RBAC matrix for imports:preview, imports:commit, imports:history:read
   assert.ok(ENFORCED_PERMISSIONS.includes("imports:preview"));
-  assert.ok(FUTURE_RESERVED_PERMISSIONS.includes("imports:commit"));
-  assert.equal(roleHasPermission("OWNER", "imports:preview"), true);
-  assert.equal(roleHasPermission("ADMIN", "imports:preview"), true);
-  assert.equal(roleHasPermission("FINANCE", "imports:preview"), true);
-  assert.equal(roleHasPermission("OPERATIONS", "imports:preview"), false);
-  assert.equal(roleHasPermission("VIEWER", "imports:preview"), false);
+  assert.ok(ENFORCED_PERMISSIONS.includes("imports:commit"));
+  assert.ok(ENFORCED_PERMISSIONS.includes("imports:history:read"));
+  assert.ok(FUTURE_RESERVED_PERMISSIONS.includes("settlements:write"));
+  assert.ok(FUTURE_RESERVED_PERMISSIONS.includes("receipts:write"));
+
+  for (const perm of ["imports:preview", "imports:commit", "imports:history:read"] as const) {
+    assert.equal(roleHasPermission("OWNER", perm), true);
+    assert.equal(roleHasPermission("ADMIN", perm), true);
+    assert.equal(roleHasPermission("FINANCE", perm), true);
+    assert.equal(roleHasPermission("OPERATIONS", perm), false);
+    assert.equal(roleHasPermission("VIEWER", perm), false);
+  }
 
   // Production ALWAYS fails closed even if flags and org allowlist match
   const prodBlocked = evaluateSyntheticImportPolicy({
@@ -708,4 +727,152 @@ test("CSV-8: enforces Step 08B.1 RBAC boundaries (imports:preview active, import
     organizationId: ORG_B,
   });
   assert.equal(approvedFile.allowed, true);
+});
+
+test("CSV-9: verifies canonical business-event keys, null-vs-zero payload hashes, HMAC-SHA256 preview confirmation tokens, and migrations 0017/0018 SQL security", () => {
+  // Business event key is invariant across case/whitespace and scoped by account ref
+  const keyA = computeCanonicalBusinessEventKey({
+    adapterId: "SYNTHETIC_TEST_V1",
+    effectiveMerchantAccountRef: "SYNTH-M01",
+    statementRef: "STMT-2026-11A",
+    consignmentRef: "00012345",
+    reportedStatus: "DELIVERED",
+    settlementDate: "2026-11-28",
+  });
+  const keyB = computeCanonicalBusinessEventKey({
+    adapterId: "synthetic_test_v1",
+    effectiveMerchantAccountRef: " synth-m01 ",
+    statementRef: " stmt-2026-11a ",
+    consignmentRef: " 00012345 ",
+    reportedStatus: "delivered",
+    settlementDate: "2026-11-28",
+  });
+  assert.equal(keyA, keyB);
+  assert.equal(keyA.length, 64);
+
+  // Different merchant account ref produces distinct business event key
+  const keyOtherAcct = computeCanonicalBusinessEventKey({
+    adapterId: "SYNTHETIC_TEST_V1",
+    effectiveMerchantAccountRef: "SYNTH-M02",
+    statementRef: "STMT-2026-11A",
+    consignmentRef: "00012345",
+    reportedStatus: "DELIVERED",
+    settlementDate: "2026-11-28",
+  });
+  assert.notEqual(keyA, keyOtherAcct);
+
+  // Payload hash distinguishes null vs explicit 0n
+  const basePayload = {
+    adapterId: "SYNTHETIC_TEST_V1",
+    adapterVersion: "1.0.0",
+    effectiveMerchantAccountRef: "SYNTH-M01",
+    statementRef: "STMT-2026-11A",
+    consignmentRef: "00012345",
+    reportedStatus: "DELIVERED",
+    statusDate: "2026-11-24",
+    settlementDate: "2026-11-28",
+    periodStart: "2026-11-20",
+    periodEnd: "2026-11-27",
+    grossCodPoisha: BigInt(150_000),
+    deliveryFeePoisha: BigInt(8_000),
+    returnFeePoisha: BigInt(0),
+    otherFeePoisha: null as bigint | null,
+    adjustmentPoisha: null as bigint | null,
+    netSettlementPoisha: BigInt(142_000),
+  };
+  const hashNull = computeNormalizedRowPayloadHash(basePayload);
+  const hashZero = computeNormalizedRowPayloadHash({
+    ...basePayload,
+    otherFeePoisha: BigInt(0),
+  });
+  assert.notEqual(hashNull, hashZero);
+
+  // Idempotency key & payload hash helpers
+  assert.equal(isValidImportIdempotencyKey("imp-2026-11-30-abc12345"), true);
+  assert.equal(isValidImportIdempotencyKey("short"), false);
+  assert.equal(isValidImportIdempotencyKey("bad key with spaces!"), false);
+  const idempHash = computeCommitIdempotencyPayloadHash({
+    courierId: COURIER_A,
+    adapterId: "SYNTHETIC_TEST_V1",
+    adapterVersion: "1.0.0",
+    fileSha256: keyA,
+  });
+  assert.equal(idempHash.length, 64);
+
+  // Purpose-separated HKDF signing keys + HMAC-SHA256 verification
+  const secretStr = "a".repeat(48);
+  const keyDedicated = resolveImportPreviewSigningKey({ dedicatedSecret: secretStr });
+  const keyDerived = resolveImportPreviewSigningKey({ betterAuthSecret: secretStr });
+  assert.equal(keyDedicated.byteLength, 32);
+  assert.equal(keyDerived.byteLength, 32);
+  assert.notEqual(keyDedicated.toString("hex"), keyDerived.toString("hex"));
+  assert.throws(() =>
+    resolveImportPreviewSigningKey({ dedicatedSecret: "short", betterAuthSecret: "short" }),
+  );
+
+  const shipDigest = computeShipmentsStateDigest([
+    { shipmentId: ORG_A, rowVersion: 1, status: "DISPATCHED", consignmentId: "00012345" },
+  ]);
+  const iat = 1_700_000_000;
+  const token = signImportPreviewToken(
+    {
+      v: 1,
+      sub: ORG_A,
+      org: ORG_B,
+      cid: COURIER_A,
+      cv: 1,
+      ca: true,
+      cmr: "SYNTH-M01",
+      aid: "SYNTHETIC_TEST_V1",
+      av: "1.0.0",
+      fsha: keyA,
+      pfp: keyB,
+      rc: 1,
+      ss: shipDigest,
+      es: idempHash,
+      iat,
+      exp: iat + PREVIEW_CONFIRMATION_TTL_SECONDS,
+    },
+    keyDedicated,
+  );
+
+  // Valid token verifies
+  const validRes = verifyImportPreviewToken(token, keyDedicated, {
+    nowEpochSeconds: iat + 60,
+  });
+  assert.equal(validRes.ok, true);
+
+  // Expired token rejected
+  const expRes = verifyImportPreviewToken(token, keyDedicated, {
+    nowEpochSeconds: iat + PREVIEW_CONFIRMATION_TTL_SECONDS + 1,
+  });
+  assert.equal(expRes.ok, false);
+  if (!expRes.ok) assert.equal(expRes.code, "PREVIEW_TOKEN_EXPIRED");
+
+  // Tampered signature rejected
+  const tampered = `${token.slice(0, -2)}XX`;
+  const tampRes = verifyImportPreviewToken(tampered, keyDedicated, {
+    nowEpochSeconds: iat + 60,
+  });
+  assert.equal(tampRes.ok, false);
+  if (!tampRes.ok) assert.equal(tampRes.code, "INVALID_CONFIRMATION_TOKEN");
+
+  // Wrong signing key rejected
+  const wrongKeyRes = verifyImportPreviewToken(token, keyDerived, {
+    nowEpochSeconds: iat + 60,
+  });
+  assert.equal(wrongKeyRes.ok, false);
+
+  // Static audit of migrations 0017 & 0018 security invariants
+  const mig17 = readFileSync("drizzle/migrations/0017_durable_import_source_records.sql", "utf8");
+  const mig18 = readFileSync("drizzle/migrations/0018_import_write_gateway_security.sql", "utf8");
+  assert.match(mig17, /ENABLE ROW LEVEL SECURITY/i);
+  assert.match(mig17, /FORCE ROW LEVEL SECURITY/i);
+  assert.match(mig17, /import_source_rows_org_courier_event_uq/);
+  assert.match(mig17, /ON DELETE RESTRICT/i);
+  assert.doesNotMatch(mig17, /ON DELETE CASCADE/i);
+  assert.match(mig18, /SET search_path = pg_catalog, pg_temp/);
+  assert.match(mig18, /pg_advisory_xact_lock_shared/);
+  assert.match(mig18, /REVOKE ALL ON FUNCTION public\.app_commit_csv_import/);
+  assert.doesNotMatch(mig18, /\bEXECUTE\s+'/i);
 });

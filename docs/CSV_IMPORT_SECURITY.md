@@ -1,7 +1,7 @@
-# ClearCOD — CSV Import Security Controls & Threat Model (Steps 08A–08B.1)
+# ClearCOD — CSV Import Security Controls & Threat Model (Steps 08A–08B.2)
 
-**Milestones:** Step 08A (Offline Parser Foundation) & Step 08B.1 (Secure CSV Upload, Validation, Live Matching & Preview)  
-**Primary Files:** `src/lib/csv/parser.ts`, `src/lib/csv/preview-types.ts`, `src/lib/csv/adapters/registry.ts`, `src/lib/csv/matching.ts`, `src/server/services/import-preview-policy.ts`, `src/server/services/import-preview.ts`, `src/app/api/imports/preview/route.ts`
+**Milestones:** Step 08A (Offline Parser), Step 08B.1 (Preview), Step 08B.2 (Atomic Commit, Signed Confirmation & Import History)  
+**Primary Files:** `src/lib/csv/parser.ts`, `src/lib/csv/event-identity.ts`, `src/lib/csv/preview-types.ts`, `src/lib/csv/adapters/registry.ts`, `src/lib/csv/matching.ts`, `src/server/services/import-preview-policy.ts`, `src/server/services/import-preview-token.ts`, `src/server/services/import-preview.ts`, `src/server/services/import-commit.ts`, `src/server/services/import-history.ts`, `drizzle/migrations/0017_durable_import_source_records.sql`, `drizzle/migrations/0018_import_write_gateway_security.sql`
 
 ---
 
@@ -60,3 +60,16 @@ ClearCOD's CSV parser (`src/lib/csv/parser.ts`) is implemented in pure TypeScrip
 | **Rate Limiting** | 20 requests / 60s per `(authUserId, organizationId)` (`api:write:import-preview`) | Mitigates CPU/DB preview flooding (`429 RATE_LIMIT_EXCEEDED` + `Retry-After`) |
 | **Batched RLS Read Queries** | Max 3 parameterized `SELECT` queries (`ANY($3::text[])`) inside `FORCE RLS` transaction | Eliminates N+1 query DoS and enforces cross-tenant isolation at DB layer |
 | **Adversarial & Fuzz Verification** | 150-case deterministic PRNG fuzz suite + malformed UTF-8 + multiline quotes + 6 binary magic headers (`CSV-7`) | Verified zero uncaught parser exceptions and strict resource bound enforcement |
+
+---
+
+## 6. Step 08B.2 Atomic Commit & Durable Source Evidence Hardening
+
+| Layer | Security Control | Enforcement |
+| --- | --- | --- |
+| **Tamper-Proof Preview Token** | HMAC-SHA256 (`timingSafeEqual`) using dedicated `CLEARCOD_IMPORT_PREVIEW_SECRET` or HKDF-SHA256 purpose-separated subkey; 15-min TTL | Binds `domainUserId`, `organizationId`, `courierId` + `rowVersion`, `adapterId`/`version`, `fileSha256`, `previewFingerprint`, `shipmentsStateDigest`, `existingEventsStateDigest` |
+| **Zero Client Trust on Commit** | Original CSV must be re-uploaded and re-parsed server-side; client rows/totals rejected (`400`) | Prevents modified-file attacks (`400 PREVIEW_FILE_MISMATCH`) and forged matching results |
+| **Actor-Bound Durable Idempotency** | `import_records_org_type_idemp_uidx` + `idempotency_actor_user_id` + `idempotency_payload_hash` | Replay requires live `imports:commit` auth; different payload/actor returns `409`; expired token cannot authorize a new commit |
+| **Dedicated `clearcod_import_definer`** | `NOLOGIN`, `NOSUPERUSER`, `NOBYPASSRLS`, `search_path = pg_catalog, pg_temp`, zero dynamic SQL | `clearcod_app` retains ZERO direct write grants on all 14 `public.*` tables; `PUBLIC` and `clearcod_auth` revoked |
+| **Append-Only Evidence Immutability** | `import_records_immutability_trg`, `import_records_no_delete_trg`, `import_source_rows_no_update_trg`, `import_source_rows_no_delete_trg` | Blocks tampering or permanent deletion of committed source evidence even by table owner |
+| **Cross-Tenant History Isolation** | `FORCE RLS` + tenant-scoped queries on `GET /api/imports`, `[id]`, `[id]/rows` | Cross-tenant IDs return `404 IMPORT_NOT_FOUND` (zero enumeration) |
