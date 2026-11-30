@@ -18,6 +18,16 @@ import {
   parseStrictIsoDate,
   sanitizeCsvExportCell,
 } from "../src/lib/csv/parser.ts";
+import {
+  sanitizeUploadedFilename,
+  validateUploadedCsvFile,
+} from "../src/lib/csv/preview-types.ts";
+import {
+  ENFORCED_PERMISSIONS,
+  FUTURE_RESERVED_PERMISSIONS,
+  roleHasPermission,
+} from "../src/lib/rbac/permissions.ts";
+import { evaluateSyntheticImportPolicy } from "../src/server/services/import-preview-policy.ts";
 
 const ORG_A = "11111111-1111-4111-8111-111111111111";
 const ORG_B = "22222222-2222-4222-8222-222222222222";
@@ -528,4 +538,174 @@ test("CSV-6: rejects all real unvalidated courier formats, blocks synthetic adap
   assert.equal(sanitizeCsvExportCell("+SUM(A1:A2)"), "'+SUM(A1:A2)");
   assert.equal(sanitizeCsvExportCell("@SUM(1,2)"), `"'@SUM(1,2)"`);
   assert.equal(sanitizeCsvExportCell(" \t=1+1"), "' \t=1+1");
+});
+
+test("CSV-7: handles quoted multiline fields, rejects invalid UTF-8 and disguised binary/archive/spreadsheet files, sanitizes filenames, and survives deterministic fuzzing without uncaught throws", () => {
+  // Quoted multiline cell with embedded LF and CRLF
+  const multilineCsv =
+    'a,b,c\n"line1\nline2","lineA\r\nlineB","plain ""quoted"""\n';
+  const multi = parseCsvOffline(multilineCsv);
+  assert.equal(multi.ok, true);
+  assert.equal(multi.rows.length, 1);
+  assert.equal(multi.rows[0]!.byHeader.a, "line1\nline2");
+  assert.equal(multi.rows[0]!.byHeader.b, "lineA\nlineB");
+  assert.equal(multi.rows[0]!.byHeader.c, 'plain "quoted"');
+
+  // Invalid UTF-8 sequences must fail closed with UNSUPPORTED_ENCODING
+  const invalidUtf8Cases = [
+    new Uint8Array([0x61, 0x2c, 0x62, 0x0a, 0xff, 0xfe]), // stray invalid bytes mid-file
+    new Uint8Array([0x61, 0x2c, 0x62, 0x0a, 0xc3, 0x28]), // invalid 2-byte continuation
+    new Uint8Array([0x61, 0x2c, 0x62, 0x0a, 0xe2, 0x82]), // truncated 3-byte sequence
+  ];
+  for (const bytes of invalidUtf8Cases) {
+    const res = parseCsvOffline(bytes);
+    assert.equal(res.ok, false);
+    assert.ok(res.issues.some((i) => i.code === "UNSUPPORTED_ENCODING"));
+  }
+
+  // Magic-byte binary rejection even when renamed to .csv
+  const binarySamples: Array<{ label: string; bytes: Uint8Array }> = [
+    { label: "ZIP/XLSX", bytes: new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00]) },
+    { label: "OLE2 XLS", bytes: new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1]) },
+    { label: "GZIP", bytes: new Uint8Array([0x1f, 0x8b, 0x08, 0x00]) },
+    { label: "PDF", bytes: new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31]) },
+    { label: "PE EXE", bytes: new Uint8Array([0x4d, 0x5a, 0x90, 0x00]) },
+    { label: "ELF", bytes: new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 0x02]) },
+  ];
+  for (const sample of binarySamples) {
+    const check = validateUploadedCsvFile({
+      filename: "disguised.csv",
+      mimeType: "text/csv",
+      bytes: sample.bytes,
+    });
+    assert.equal(check.ok, false, `Expected ${sample.label} magic bytes to be rejected`);
+    assert.equal(check.code, "UNSUPPORTED_BINARY_CONTENT");
+  }
+
+  // Forbidden file extensions rejected
+  const validBytes = new TextEncoder().encode("a,b\n1,2\n");
+  for (const badName of [
+    "report.xlsx",
+    "report.xls",
+    "archive.zip",
+    "payload.exe",
+    "doc.pdf",
+    "vector.svg",
+    "page.html",
+    "noext",
+  ]) {
+    const extCheck = validateUploadedCsvFile({
+      filename: badName,
+      mimeType: "text/csv",
+      bytes: validBytes,
+    });
+    assert.equal(extCheck.ok, false, `Expected ${badName} to be rejected`);
+    assert.equal(extCheck.code, "UNSUPPORTED_FILE_TYPE");
+  }
+
+  // Filename traversal and control character sanitization
+  assert.equal(sanitizeUploadedFilename("../../../etc/passwd.csv"), "passwd.csv");
+  assert.equal(
+    sanitizeUploadedFilename("C:\\Users\\attacker\\..\\evil<name>\u0000.csv"),
+    "evil_name__.csv",
+  );
+  assert.equal(sanitizeUploadedFilename("   "), "uploaded.csv");
+
+  // Deterministic PRNG fuzz-style parser resilience test (150 adversarial inputs)
+  let seed = 0x5f3759df;
+  const nextRand = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed;
+  };
+  const alphabet = [",", '"', "\n", "\r", ";", "\t", "a", "0", "=", "-", ".", " ", "\u0000"];
+
+  for (let i = 0; i < 150; i++) {
+    const len = 1 + (nextRand() % 240);
+    let text = "";
+    for (let j = 0; j < len; j++) {
+      text += alphabet[nextRand() % alphabet.length]!;
+    }
+    const res = parseCsvOffline(text, {
+      maxFileBytes: 512,
+      maxRows: 16,
+      maxColumns: 12,
+      maxFieldBytes: 64,
+    });
+    assert.equal(typeof res.ok, "boolean");
+    assert.ok(Array.isArray(res.issues));
+    if (res.ok) {
+      assert.ok(res.rows.length <= 16);
+      assert.ok(res.headers.length <= 12);
+    } else {
+      assert.ok(res.issues.length >= 1);
+    }
+  }
+});
+
+test("CSV-8: enforces Step 08B.1 RBAC boundaries (imports:preview active, imports:commit reserved) and fail-closed server synthetic policy", () => {
+  // RBAC matrix for imports:preview
+  assert.ok(ENFORCED_PERMISSIONS.includes("imports:preview"));
+  assert.ok(FUTURE_RESERVED_PERMISSIONS.includes("imports:commit"));
+  assert.equal(roleHasPermission("OWNER", "imports:preview"), true);
+  assert.equal(roleHasPermission("ADMIN", "imports:preview"), true);
+  assert.equal(roleHasPermission("FINANCE", "imports:preview"), true);
+  assert.equal(roleHasPermission("OPERATIONS", "imports:preview"), false);
+  assert.equal(roleHasPermission("VIEWER", "imports:preview"), false);
+
+  // Production ALWAYS fails closed even if flags and org allowlist match
+  const prodBlocked = evaluateSyntheticImportPolicy({
+    nodeEnv: "production",
+    enableSyntheticEnvFlag: "true",
+    allowedOrgIdsEnv: ORG_A,
+    allowlistFileOrgIds: [ORG_A],
+    organizationId: ORG_A,
+  });
+  assert.equal(prodBlocked.allowed, false);
+  if (!prodBlocked.allowed) {
+    assert.equal(prodBlocked.code, "SYNTHETIC_IMPORT_DISABLED_IN_PRODUCTION");
+    assert.equal(prodBlocked.statusCode, 403);
+  }
+
+  // Disabled env flag fails closed
+  const flagOff = evaluateSyntheticImportPolicy({
+    nodeEnv: "development",
+    enableSyntheticEnvFlag: "false",
+    allowedOrgIdsEnv: ORG_A,
+    organizationId: ORG_A,
+  });
+  assert.equal(flagOff.allowed, false);
+  if (!flagOff.allowed) {
+    assert.equal(flagOff.code, "SYNTHETIC_IMPORT_NOT_ENABLED");
+  }
+
+  // Unapproved org UUID fails closed
+  const unapproved = evaluateSyntheticImportPolicy({
+    nodeEnv: "development",
+    enableSyntheticEnvFlag: "true",
+    allowedOrgIdsEnv: ORG_A,
+    organizationId: ORG_B,
+  });
+  assert.equal(unapproved.allowed, false);
+  if (!unapproved.allowed) {
+    assert.equal(unapproved.code, "WORKSPACE_NOT_APPROVED_FOR_SYNTHETIC_IMPORT");
+  }
+
+  // Approved dev workspace via env allowlist succeeds
+  const approvedEnv = evaluateSyntheticImportPolicy({
+    nodeEnv: "development",
+    enableSyntheticEnvFlag: "true",
+    allowedOrgIdsEnv: `${ORG_A.toUpperCase()} , ${ORG_B}`,
+    organizationId: ORG_A,
+  });
+  assert.equal(approvedEnv.allowed, true);
+
+  // Approved test workspace via local dev allowlist file succeeds
+  const approvedFile = evaluateSyntheticImportPolicy({
+    nodeEnv: "test",
+    enableSyntheticEnvFlag: "true",
+    allowedOrgIdsEnv: undefined,
+    allowlistFileOrgIds: [ORG_B],
+    organizationId: ORG_B,
+  });
+  assert.equal(approvedFile.allowed, true);
 });

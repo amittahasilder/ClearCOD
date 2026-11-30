@@ -1,7 +1,7 @@
-# ClearCOD — CSV Import Security Controls & Threat Model (Step 08A)
+# ClearCOD — CSV Import Security Controls & Threat Model (Steps 08A–08B.1)
 
-**Milestone:** Step 08A — Courier CSV Import Architecture, Source Validation & Offline Parser Foundation  
-**Primary Files:** `src/lib/csv/parser.ts`, `src/lib/csv/adapters/registry.ts`, `src/lib/csv/matching.ts`
+**Milestones:** Step 08A (Offline Parser Foundation) & Step 08B.1 (Secure CSV Upload, Validation, Live Matching & Preview)  
+**Primary Files:** `src/lib/csv/parser.ts`, `src/lib/csv/preview-types.ts`, `src/lib/csv/adapters/registry.ts`, `src/lib/csv/matching.ts`, `src/server/services/import-preview-policy.ts`, `src/server/services/import-preview.ts`, `src/app/api/imports/preview/route.ts`
 
 ---
 
@@ -42,4 +42,21 @@ ClearCOD's CSV parser (`src/lib/csv/parser.ts`) is implemented in pure TypeScrip
 - **Zero PII Matching:** Matching operates strictly on `(organizationId, courierId, exact consignmentRef)` and optional `merchantAccountRef`. Customer names, phone numbers, and addresses are NEVER required or used for matching.
 - **Cross-Tenant Isolation:** `classifyAndMatchNormalizedRows` filters candidate shipments and settled events strictly to the authorized `organizationId` and `courierId`; cross-tenant consignment collisions produce `VALID_UNMATCHED` without disclosing another tenant's shipment existence.
 - **Fail-Closed Adapters:** `SYNTHETIC_TEST_V1` is blocked unless `allowSyntheticTestAdapter: true` is passed explicitly in test/dev code. All real courier IDs (`PATHAO_SETTLEMENT`, `STEADFAST_SETTLEMENT`, `REDX_SETTLEMENT`, `PAPERFLY_SETTLEMENT`) fail closed with `ADAPTER_NOT_VALIDATED`.
-- **Database Privilege Posture Unchanged:** Step 08A adds **zero** database migrations, **zero** new roles, and **zero** write grants to `clearcod_app`. Future Step 08B+ commit workflows must re-verify `settlements:write` (`OWNER`/`ADMIN`/`FINANCE`) inside PostgreSQL under the established `clearcod:org-team:<org>` shared advisory lock.
+- **Database Privilege Posture Unchanged:** Steps 08A and 08B.1 add **zero** database migrations, **zero** new roles, and **zero** write grants to `clearcod_app`. Future Step 08B.2 commit workflows must re-verify `imports:commit` / `settlements:write` (`OWNER`/`ADMIN`/`FINANCE`) inside PostgreSQL under the established `clearcod:org-team:<org>` shared advisory lock.
+
+---
+
+## 5. Step 08B.1 Live Upload & Preview Hardening
+
+| Layer | Security Control | Enforcement |
+| --- | --- | --- |
+| **Pre-Body Authorization** | `requireOrganizationPermission(headers, "imports:preview")` executes BEFORE reading multipart bytes | Unauthenticated (`401`), unverified, suspended, `OPERATIONS`, and `VIEWER` callers (`403`) cannot force server memory allocation |
+| **Streaming Request Cap** | `readBoundedRequestBytes` aborts stream at `5 MiB + 128 KiB` before `FormData` parsing | Prevents oversized upload memory exhaustion (`413 PAYLOAD_TOO_LARGE`) |
+| **Strict Multipart Allowlist** | Only `file` (max 1), `courierId`, and `adapterId` allowed | Blocks mass-assignment / spoofed client flags (`allowSynthetic`, `organizationId`) with `400` |
+| **Zero-Disk Processing** | Uploaded bytes stay strictly in request-scoped memory (`Uint8Array`) | Zero temporary files written to disk; zero raw CSV rows or PII logged |
+| **Magic-Byte & Extension Blocking** | Rejects `.xlsx`/`.xls`/`.zip`/`.exe`/`.pdf`/`.svg`/`.html` + `PK\x03\x04`, OLE2, GZIP, `%PDF`, `MZ`, `ELF`, and NUL bytes | Prevents disguised archives, spreadsheets, and binaries (`400`) |
+| **Filename Sanitization** | `sanitizeUploadedFilename` strips directory paths, traversal (`..`), and control chars | Prevents path traversal and log/UI injection |
+| **Server-Side Synthetic Allowlist** | `evaluateSyntheticImportPolicy` ALWAYS rejects `NODE_ENV=production`; requires `CLEARCOD_ALLOW_SYNTHETIC_CSV_IMPORT=true` AND exact verified `organization.id` UUID on server allowlist | Never trusts browser flags, headers, or workspace display names |
+| **Rate Limiting** | 20 requests / 60s per `(authUserId, organizationId)` (`api:write:import-preview`) | Mitigates CPU/DB preview flooding (`429 RATE_LIMIT_EXCEEDED` + `Retry-After`) |
+| **Batched RLS Read Queries** | Max 3 parameterized `SELECT` queries (`ANY($3::text[])`) inside `FORCE RLS` transaction | Eliminates N+1 query DoS and enforces cross-tenant isolation at DB layer |
+| **Adversarial & Fuzz Verification** | 150-case deterministic PRNG fuzz suite + malformed UTF-8 + multiline quotes + 6 binary magic headers (`CSV-7`) | Verified zero uncaught parser exceptions and strict resource bound enforcement |

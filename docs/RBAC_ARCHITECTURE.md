@@ -1,8 +1,8 @@
 # ClearCOD — Role-Based Access Control (RBAC) Architecture
 
-**Milestones:** Step 06D (Team & RBAC), Step 07B (Core Business APIs & Receipt Allocation), Step 07C (Orders Management), Step 07D (Couriers & Shipments Management)  
+**Milestones:** Step 06D (Team & RBAC), Step 07B (Core Business APIs & Receipt Allocation), Step 07C (Orders Management), Step 07D (Couriers & Shipments Management), Step 08B.1 (CSV Import Preview)  
 **Target Environment:** Isolated Development Branch (`dev-migration-test`, Neon PostgreSQL 18.7)  
-**Source of Truth:** `src/lib/rbac/permissions.ts`, `src/server/services/organization-context.ts`, `src/server/services/team-management.ts`, `src/server/services/orders.ts`, `src/server/services/couriers.ts`, `src/server/services/shipments.ts`, `drizzle/migrations/0007_team_management_security.sql`, `0011_permission_sync_hardening.sql`, `0014_orders_write_gateway_security.sql`, `0016_logistics_write_gateway_security.sql`
+**Source of Truth:** `src/lib/rbac/permissions.ts`, `src/server/services/organization-context.ts`, `src/server/services/team-management.ts`, `src/server/services/orders.ts`, `src/server/services/couriers.ts`, `src/server/services/shipments.ts`, `src/server/services/import-preview.ts`, `drizzle/migrations/0007_team_management_security.sql`, `0011_permission_sync_hardening.sql`, `0014_orders_write_gateway_security.sql`, `0016_logistics_write_gateway_security.sql`
 
 ---
 
@@ -21,7 +21,7 @@ ClearCOD uses a **deny-by-default, server-enforced, tenant-scoped RBAC model** b
 
 ClearCOD defines five organization roles (`OWNER`, `ADMIN`, `FINANCE`, `OPERATIONS`, `VIEWER`).
 
-### 2.1 Currently Enforced Permissions (Steps 06D–07D)
+### 2.1 Currently Enforced Permissions (Steps 06D–08B.1)
 
 These permissions are actively enforced today across server pages, API route handlers, and PostgreSQL `SECURITY DEFINER` routines:
 
@@ -41,6 +41,7 @@ These permissions are actively enforced today across server pages, API route han
 | `settlements:read` | Allow | Allow | Allow | Deny | Allow | `GET /api/settlements` |
 | `receipts:read` | Allow | Allow | Allow | Deny | Allow | `GET /api/receipts`, `GET /api/receipt-allocations` |
 | `receipts:allocate` | Allow | Allow | Allow | Deny | Deny | `POST /api/receipt-allocations`, `app_allocate_receipt_to_batch()` |
+| `imports:preview` | Allow | Allow | Allow | Deny | Deny | `/dashboard/import`, `POST /api/imports/preview` (read-only CSV validation & live matching preview; zero DB writes) |
 | `reports:financial:read` | Allow | Allow | Allow | Deny | Allow | `GET /api/dashboard/summary` financial block & live `/dashboard` financial KPIs |
 
 ### 2.2 Future Reserved Permissions (Upcoming Milestones)
@@ -49,6 +50,7 @@ These permissions remain reserved in `src/lib/rbac/permissions.ts` (`FutureReser
 
 | Reserved Permission | OWNER | ADMIN | FINANCE | OPERATIONS | VIEWER | Planned Module |
 | --- | :---: | :---: | :---: | :---: | :---: | --- |
+| `imports:commit` | Reserved | Reserved | Reserved | Deny | Deny | Step 08B.2 idempotent settlement CSV import commit |
 | `settlements:write` | Reserved | Reserved | Reserved | Deny | Deny | Settlement batch imports & reconciliation |
 | `receipts:write` | Reserved | Reserved | Reserved | Deny | Deny | Bank receipt recording & reversals |
 

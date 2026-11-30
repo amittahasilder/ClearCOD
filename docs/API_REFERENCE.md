@@ -187,3 +187,26 @@ Every response sets:
     }
   }
   ```
+
+---
+
+## 4. Authenticated Read-Only CSV Import Preview Endpoint (Step 08B.1)
+
+### `POST /api/imports/preview`
+- **Permission:** `imports:preview` (`OWNER`, `ADMIN`, `FINANCE` ONLY; `403 FORBIDDEN` for `OPERATIONS` and `VIEWER`)
+- **Database Write Guarantee:** **Strictly Read-Only.** Creates or modifies **zero** rows in `orders`, `shipments`, `settlement_batches`, `settlement_items`, `receipts`, `receipt_allocations`, or `import_records`. Import commit (`imports:commit`) is **not** available in Step 08B.1.
+- **Required Protection:**
+  - Same-origin `Origin` header (`403 INVALID_ORIGIN` on mismatch)
+  - Pre-body authentication & `imports:preview` RBAC check BEFORE reading upload bytes
+  - `Content-Type: multipart/form-data` (`415 UNSUPPORTED_MEDIA_TYPE` otherwise)
+  - Hard streaming byte cap (`5 MiB` CSV + `128 KiB` multipart headroom -> `413 PAYLOAD_TOO_LARGE` BEFORE buffering)
+  - Strict multipart field allowlist: ONLY `file` (single file part), `courierId` (tenant UUID), and `adapterId` (`400 INVALID_INPUT` on any unexpected field or duplicate file part)
+  - Per-user per-workspace rate limit: `20` preview requests per `60` seconds (`429 RATE_LIMIT_EXCEEDED` + `Retry-After`)
+  - Unsupported HTTP methods (`GET`, `PUT`, `PATCH`, `DELETE`) return `405 METHOD_NOT_ALLOWED` with `Allow: POST`
+- **Adapter & Synthetic Environment Policy (Fail-Closed):**
+  - Real courier adapters (`PATHAO_SETTLEMENT`, `STEADFAST_SETTLEMENT`, `REDX_SETTLEMENT`, `PAPERFLY_SETTLEMENT`) are explicitly unvalidated and return `400 ADAPTER_NOT_VALIDATED`.
+  - `SYNTHETIC_TEST_V1` is **always** rejected when `NODE_ENV=production` (`403 SYNTHETIC_IMPORT_DISABLED_IN_PRODUCTION`), requires `CLEARCOD_ALLOW_SYNTHETIC_CSV_IMPORT=true` (`403 SYNTHETIC_IMPORT_NOT_ENABLED`), and requires the verified session `organization.id` UUID on the server-side allowlist (`403 WORKSPACE_NOT_APPROVED_FOR_SYNTHETIC_IMPORT`).
+- **File & Parser Guards:**
+  - Rejects forbidden extensions (`.xlsx`, `.xls`, `.zip`, `.exe`, `.pdf`, `.svg`, `.html`, etc. -> `400 UNSUPPORTED_FILE_TYPE`), binary/archive/spreadsheet magic headers (`PK\x03\x04`, OLE2, GZIP, `%PDF`, `MZ`, `ELF`, NUL bytes -> `400 UNSUPPORTED_BINARY_CONTENT`), non-UTF-8 / UTF-16 BOM (`400 UNSUPPORTED_ENCODING`), non-comma delimiters (`400 UNSUPPORTED_DELIMITER`), malformed RFC 4180 CSV (`400 MALFORMED_CSV`), and parser limits (`> 5,000` rows, `> 64` columns, `> 4,096` bytes/cell -> `413 CSV_RESOURCE_LIMIT_EXCEEDED`).
+- **Response (`200 OK`, `Cache-Control: private, no-store`, `Vary: Cookie`):**
+  - Returns `{ ok: true, requestId, data: { preview } }` containing `previewOnly: true`, `commitSupported: false`, `recordsPersistedCount: 0`, `sanitizedFilename`, `fileSha256`, `previewFingerprint`, `summary`, `courierReportedTotals` (exact integer poisha strings + formatted BDT), `merchantExpectedTotals` (`feeScheduleStatus: "NOT_CONFIGURED"`, `expectedNetSettlementPoisha: null`), `businessEventDedupeNotice`, `fileIssues`, and classified `rows[]`.

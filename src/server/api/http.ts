@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 
 import { CourierServiceError } from "@/server/services/couriers";
+import { ImportPreviewServiceError } from "@/server/services/import-preview";
 import { OrganizationServiceError } from "@/server/services/organization-context";
 import { OrderServiceError } from "@/server/services/orders";
 import { ReceiptAllocationError } from "@/server/services/receipt-allocation";
@@ -200,6 +201,16 @@ export function mapApiException(
       message: error.message,
       status: error.statusCode,
       requestId,
+    });
+  }
+
+  if (error instanceof ImportPreviewServiceError) {
+    return apiError({
+      code: error.code,
+      message: error.message,
+      status: error.statusCode,
+      requestId,
+      details: error.details,
     });
   }
 
