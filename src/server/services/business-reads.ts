@@ -115,11 +115,18 @@ export interface ShipmentRecordDto {
   readonly updatedAt: string;
 }
 
+export type SettlementProvenanceClass = "LEGACY_UNCLASSIFIED" | "SYNTHETIC_TEST";
+
 export interface SettlementBatchDto {
   readonly id: string;
   readonly courierId: string;
   readonly courierCode: string;
   readonly courierDisplayName: string;
+  readonly importRecordId: string | null;
+  readonly sourceReconciliationRunId: string | null;
+  readonly provenanceClass: SettlementProvenanceClass;
+  readonly isSyntheticTest: boolean;
+  readonly eligibleForRealSettlement: boolean;
   readonly externalBatchRef: string;
   readonly periodStart: string;
   readonly periodEnd: string;
@@ -280,6 +287,7 @@ export async function queryDashboardSummaryInTenantTx(
   }
 
   // Independent, overflow-safe NUMERIC aggregate queries (zero join fan-out)
+  // Synthetic test settlements are strictly isolated and excluded from real/historical dashboard totals.
   const [itemsAggRes, batchesAggRes, receiptsAggRes, allocsAggRes] =
     await Promise.all([
       client.query<{
@@ -295,7 +303,8 @@ export async function queryDashboardSummaryInTenantTx(
                   + expected_adjustment_poisha::numeric
                 ), 0)::text AS expected_settlement_poisha
            FROM public.settlement_items
-          WHERE organization_id = $1`,
+          WHERE organization_id = $1
+            AND provenance_class <> 'SYNTHETIC_TEST'`,
         [organization.id],
       ),
       client.query<{
@@ -315,7 +324,8 @@ export async function queryDashboardSummaryInTenantTx(
                   END
                 ), 0)::text AS eligible_positive_settlement_poisha
            FROM public.settlement_batches
-          WHERE organization_id = $1`,
+          WHERE organization_id = $1
+            AND provenance_class <> 'SYNTHETIC_TEST'`,
         [organization.id],
       ),
       client.query<{
@@ -334,10 +344,14 @@ export async function queryDashboardSummaryInTenantTx(
         allocated_to_settlements_poisha: string;
       }>(
         `SELECT count(*)::int AS active_allocation_count,
-                COALESCE(SUM(allocated_poisha::numeric), 0)::text AS allocated_to_settlements_poisha
-           FROM public.receipt_allocations
-          WHERE organization_id = $1
-            AND status = 'ACTIVE'`,
+                COALESCE(SUM(ra.allocated_poisha::numeric), 0)::text AS allocated_to_settlements_poisha
+           FROM public.receipt_allocations AS ra
+           JOIN public.settlement_batches AS sb
+             ON sb.organization_id = ra.organization_id
+            AND sb.id = ra.settlement_batch_id
+          WHERE ra.organization_id = $1
+            AND ra.status = 'ACTIVE'
+            AND sb.provenance_class <> 'SYNTHETIC_TEST'`,
         [organization.id],
       ),
     ]);
@@ -768,6 +782,10 @@ const SETTLEMENT_STATUSES = [
   "DISPUTED",
   "CLOSED",
 ] as const;
+const SETTLEMENT_PROVENANCE_CLASSES = [
+  "LEGACY_UNCLASSIFIED",
+  "SYNTHETIC_TEST",
+] as const;
 const SETTLEMENT_SORT_COLUMNS = {
   statementDate: "b.statement_date",
   periodEnd: "b.period_end",
@@ -785,6 +803,11 @@ export async function listSettlements(
 }> {
   const pagination = parsePagination(searchParams);
   const status = parseOptionalEnumParam(searchParams, "status", SETTLEMENT_STATUSES);
+  const provenanceClass = parseOptionalEnumParam(
+    searchParams,
+    "provenanceClass",
+    SETTLEMENT_PROVENANCE_CLASSES,
+  );
   const courierId = parseOptionalUuidParam(searchParams, "courierId");
   const { dateFrom, dateTo } = parseOptionalDateRange(searchParams);
   const search = parseOptionalSearchParam(searchParams);
@@ -812,6 +835,10 @@ export async function listSettlements(
       if (status) {
         params.push(status);
         conditions.push(`b.status = $${params.length}`);
+      }
+      if (provenanceClass) {
+        params.push(provenanceClass);
+        conditions.push(`b.provenance_class = $${params.length}`);
       }
       if (courierId) {
         params.push(courierId);
@@ -847,6 +874,10 @@ export async function listSettlements(
         courier_id: string;
         courier_code: string;
         courier_display_name: string;
+        import_record_id: string | null;
+        source_reconciliation_run_id: string | null;
+        provenance_class: SettlementProvenanceClass;
+        eligible_for_real_settlement: boolean;
         external_batch_ref: string;
         period_start: string;
         period_end: string;
@@ -866,6 +897,10 @@ export async function listSettlements(
            SELECT b.id,
                   b.organization_id,
                   b.courier_id,
+                  b.import_record_id,
+                  b.source_reconciliation_run_id,
+                  b.provenance_class,
+                  b.eligible_for_real_settlement,
                   b.external_batch_ref,
                   b.period_start,
                   b.period_end,
@@ -910,6 +945,10 @@ export async function listSettlements(
                 b.courier_id,
                 c.code AS courier_code,
                 c.display_name AS courier_display_name,
+                b.import_record_id,
+                b.source_reconciliation_run_id,
+                b.provenance_class,
+                b.eligible_for_real_settlement,
                 b.external_batch_ref,
                 b.period_start::text AS period_start,
                 b.period_end::text AS period_end,
@@ -952,7 +991,10 @@ export async function listSettlements(
                 "expected_settlement_poisha",
               )
             : null;
-        const awaiting = reported > ZERO ? reported - confirmed : null;
+        const isSyntheticTest = r.provenance_class === "SYNTHETIC_TEST";
+        // Synthetic test settlements are not eligible for receipt confirmation in Step 10A
+        const awaiting =
+          !isSyntheticTest && reported > ZERO ? reported - confirmed : null;
         const variance = expected !== null ? expected - reported : null;
 
         const expectedSer = serializeNullableExactPoisha(expected);
@@ -964,6 +1006,11 @@ export async function listSettlements(
           courierId: r.courier_id,
           courierCode: r.courier_code,
           courierDisplayName: r.courier_display_name,
+          importRecordId: r.import_record_id,
+          sourceReconciliationRunId: r.source_reconciliation_run_id,
+          provenanceClass: r.provenance_class,
+          isSyntheticTest,
+          eligibleForRealSettlement: r.eligible_for_real_settlement,
           externalBatchRef: r.external_batch_ref,
           periodStart: r.period_start,
           periodEnd: r.period_end,

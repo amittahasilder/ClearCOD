@@ -660,7 +660,7 @@ test("CSV-8: enforces Step 08B.2 RBAC boundaries (imports:preview, imports:commi
   assert.ok(ENFORCED_PERMISSIONS.includes("imports:preview"));
   assert.ok(ENFORCED_PERMISSIONS.includes("imports:commit"));
   assert.ok(ENFORCED_PERMISSIONS.includes("imports:history:read"));
-  assert.ok(FUTURE_RESERVED_PERMISSIONS.includes("settlements:write"));
+  assert.ok(ENFORCED_PERMISSIONS.includes("settlements:write"));
   assert.ok(FUTURE_RESERVED_PERMISSIONS.includes("receipts:write"));
 
   for (const perm of ["imports:preview", "imports:commit", "imports:history:read"] as const) {

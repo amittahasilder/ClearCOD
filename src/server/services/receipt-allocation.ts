@@ -27,6 +27,7 @@ export type ReceiptAllocationErrorCode =
   | "RECEIPT_NOT_RECORDED"
   | "BATCH_NOT_FOUND"
   | "BATCH_NON_POSITIVE_SETTLEMENT"
+  | "SYNTHETIC_SETTLEMENT_NOT_ALLOCATABLE"
   | "COURIER_MISMATCH"
   | "DUPLICATE_ACTIVE_ALLOCATION"
   | "RECEIPT_OVER_ALLOCATION"
@@ -291,6 +292,12 @@ export function mapDatabaseAllocationError(
     return new ReceiptAllocationError(
       "BATCH_NOT_FOUND",
       "Settlement batch not found within the active organization.",
+    );
+  }
+  if (rawMessage.includes("SYNTHETIC_SETTLEMENT_NOT_ALLOCATABLE")) {
+    return new ReceiptAllocationError(
+      "SYNTHETIC_SETTLEMENT_NOT_ALLOCATABLE",
+      "Synthetic test settlements cannot receive receipt allocations.",
     );
   }
   if (rawMessage.includes("BATCH_NON_POSITIVE_SETTLEMENT")) {
@@ -587,12 +594,14 @@ export async function allocateReceiptToBatch(
       courier_reported_settlement_poisha: string;
       status: string;
       row_version: number;
+      provenance_class: string;
     }>(
       `SELECT id,
               courier_id,
               courier_reported_settlement_poisha::text AS courier_reported_settlement_poisha,
               status,
-              row_version
+              row_version,
+              provenance_class
          FROM public.settlement_batches
         WHERE organization_id = $1 AND id = $2
         FOR UPDATE`,
@@ -604,6 +613,13 @@ export async function allocateReceiptToBatch(
       throw new ReceiptAllocationError(
         "BATCH_NOT_FOUND",
         "Settlement batch not found within the active organization.",
+      );
+    }
+
+    if (batch.provenance_class !== "LEGACY_UNCLASSIFIED") {
+      throw new ReceiptAllocationError(
+        "SYNTHETIC_SETTLEMENT_NOT_ALLOCATABLE",
+        "Synthetic test settlements cannot receive receipt allocations.",
       );
     }
 

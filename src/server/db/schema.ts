@@ -560,6 +560,25 @@ export const settlementBatches = pgTable(
     status: text("status").notNull().default("OPEN"),
     rowVersion: integer("row_version").notNull().default(1),
     notes: text("notes").notNull().default(""),
+    provenanceClass: text("provenance_class")
+      .notNull()
+      .default("LEGACY_UNCLASSIFIED"),
+    eligibleForRealSettlement: boolean("eligible_for_real_settlement")
+      .notNull()
+      .default(false),
+    sourceReconciliationRunId: uuid("source_reconciliation_run_id"),
+    createdByUserId: uuid("created_by_user_id"),
+    itemCount: integer("item_count"),
+    expectedSettlementPoisha: bigint("expected_settlement_poisha", {
+      mode: "bigint",
+    }),
+    signedVariancePoisha: bigint("signed_variance_poisha", {
+      mode: "bigint",
+    }),
+    idempotencyKey: text("idempotency_key"),
+    idempotencyActorUserId: uuid("idempotency_actor_user_id"),
+    idempotencyPayloadHash: char("idempotency_payload_hash", { length: 64 }),
+    idempotencyResponse: jsonb("idempotency_response"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -653,6 +672,15 @@ export const settlementItems = pgTable(
     courierReportedNetPoisha: bigint("courier_reported_net_poisha", {
       mode: "bigint",
     }),
+    provenanceClass: text("provenance_class")
+      .notNull()
+      .default("LEGACY_UNCLASSIFIED"),
+    courierId: uuid("courier_id"),
+    businessEventKey: char("business_event_key", { length: 64 }),
+    reconciliationResultRowId: uuid("reconciliation_result_row_id"),
+    importSourceRowId: uuid("import_source_row_id"),
+    expectedNetPoisha: bigint("expected_net_poisha", { mode: "bigint" }),
+    signedVariancePoisha: bigint("signed_variance_poisha", { mode: "bigint" }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),

@@ -148,6 +148,20 @@
       "when": 1795980060000,
       "tag": "0020_reconciliation_write_gateway_security",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1795990000000,
+      "tag": "0021_settlement_provenance_and_integrity",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1795990060000,
+      "tag": "0022_settlement_write_gateway_security",
+      "breakpoints": true
     }
   ]
 }

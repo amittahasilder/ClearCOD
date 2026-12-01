@@ -29,6 +29,7 @@ export type EnforcedPermission =
   | "shipments:read"
   | "shipments:write"
   | "settlements:read"
+  | "settlements:write"
   | "receipts:read"
   | "reports:financial:read"
   | "receipts:allocate"
@@ -42,11 +43,9 @@ export type EnforcedPermission =
 
 /**
  * Reserved financial write permissions kept inactive until their dedicated
- * creation/reconciliation milestones (Step 09A+).
+ * creation/reconciliation milestones (Step 10B+).
  */
-export type FutureReservedPermission =
-  | "settlements:write"
-  | "receipts:write";
+export type FutureReservedPermission = "receipts:write";
 
 export type Permission = EnforcedPermission | FutureReservedPermission;
 
@@ -63,6 +62,7 @@ export const ENFORCED_PERMISSIONS: readonly EnforcedPermission[] = [
   "shipments:read",
   "shipments:write",
   "settlements:read",
+  "settlements:write",
   "receipts:read",
   "reports:financial:read",
   "receipts:allocate",
@@ -76,7 +76,6 @@ export const ENFORCED_PERMISSIONS: readonly EnforcedPermission[] = [
 ] as const;
 
 export const FUTURE_RESERVED_PERMISSIONS: readonly FutureReservedPermission[] = [
-  "settlements:write",
   "receipts:write",
 ] as const;
 

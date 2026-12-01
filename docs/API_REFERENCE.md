@@ -307,3 +307,29 @@ All endpoints below enforce live verified session authentication, active workspa
   - `200 OK`: `{ ok: true, requestId, data: { discrepancy, reviewEventId, auditLogId } }`.
   - `409 Conflict`: `STALE_ROW_VERSION`, `INVALID_REVIEW_TRANSITION`, or `DISCREPANCY_CASE_SUPERSEDED`.
   - Never modifies expected amounts, courier-reported amounts, receipts, shipments, settlements, or financial balances.
+
+---
+
+## 7. Secure Settlement Management Endpoints (Step 10A)
+
+All endpoints enforce live verified session authentication, active workspace selection, `Cache-Control: private, no-store`, `Vary: Cookie`, and `X-Request-Id`. `OPERATIONS` and `SUSPENDED` memberships receive `403 FORBIDDEN`.
+
+### `GET /api/settlements`
+- **Permission:** `settlements:read` (`OWNER`, `ADMIN`, `FINANCE`, `VIEWER`; `403` for `OPERATIONS`)
+- **Query Params:** `page`, `limit`, `status` (`OPEN | PARTIALLY_CONFIRMED | CONFIRMED | DISPUTED | CLOSED`), `provenanceClass` (`LEGACY_UNCLASSIFIED | SYNTHETIC_TEST`), `courierId` (UUID), `dateFrom`/`dateTo` (`YYYY-MM-DD`), `search` (`externalBatchRef`), `sortBy` (`statementDate | periodEnd | createdAt | courierReportedSettlementPoisha | externalBatchRef`), `sortDir` (`asc | desc`).
+- **Response (`200 OK`):** `{ ok: true, requestId, data: { items: SettlementBatchDto[], syntheticTestNotice }, meta: { pagination } }`. Each item includes `provenanceClass`, `isSyntheticTest`, `eligibleForRealSettlement`, `sourceReconciliationRunId`, `importRecordId`, exact BIGINT poisha/BDT strings, and `awaitingConfirmationPoisha: null` for `SYNTHETIC_TEST` batches.
+
+### `POST /api/settlements`
+- **Permission:** `settlements:write` (`OWNER`, `ADMIN`, `FINANCE` ONLY; `403` for `VIEWER` and `OPERATIONS`)
+- **Required Protection:** Same-origin CSRF check (`403 INVALID_ORIGIN`), `Content-Type: application/json` (`415`), `16 KiB` body cap (`413`), rate limit (`20` creates / `60`s -> `429`), server synthetic allowlist & production fail-closed guard (`403 SYNTHETIC_IMPORT_DISABLED_IN_PRODUCTION` / `WORKSPACE_NOT_APPROVED_FOR_SYNTHETIC_IMPORT`), strict JSON allowlist accepting **ONLY** `{ snapshotId, idempotencyKey }` (plus optional `Idempotency-Key` header). Any client-supplied items, amounts, totals, provenance flags, or identity fields return `400 INVALID_INPUT`.
+- **Execution Semantics:** Calls `public.app_create_synthetic_settlement(...)` (`clearcod_settlement_definer`). Derives all items and exact BIGINT poisha totals exclusively from the immutable `ACTIVE` complete synthetic reconciliation snapshot, verifies single statement reference + settlement date grouping, verifies courier/shipment/order freshness under `FOR SHARE` locks, enforces cross-batch canonical business-event uniqueness, and atomically inserts `settlement_batches` (`provenance_class = 'SYNTHETIC_TEST'`, `eligible_for_real_settlement = false`), `settlement_items`, and `audit_logs` (`SETTLEMENT_SYNTHETIC_CREATED`).
+- **Responses:**
+  - `201 Created`: `{ ok: true, requestId, data: { receipt } }` (`idempotentReplay: false`, `provenanceClass: "SYNTHETIC_TEST"`, `isSyntheticTest: true`, `eligibleForRealSettlement: false`).
+  - `200 OK` + `Idempotency-Replayed: true`: exact actor + payload replay.
+  - `404 Not Found`: `SNAPSHOT_NOT_FOUND` (missing or cross-tenant snapshot).
+  - `409 Conflict`: `IDEMPOTENCY_KEY_CONFLICT`, `SNAPSHOT_SUPERSEDED`, `SNAPSHOT_STALE`, `SETTLEMENT_ALREADY_EXISTS_FOR_SNAPSHOT`, `DUPLICATE_SOURCE_EVENT`, or `DUPLICATE_STATEMENT_REFERENCE`.
+  - `422 Unprocessable Entity`: `SNAPSHOT_INCOMPLETE`, `UNSUPPORTED_STATEMENT_GROUPING`, `SNAPSHOT_CURRENCY_UNSUPPORTED`, `SYNTHETIC_SNAPSHOT_REQUIRED`, `SNAPSHOT_INTEGRITY_VIOLATION`, or `SETTLEMENT_AMOUNT_OVERFLOW`.
+
+### `GET /api/settlements/[id]`
+- **Permission:** `settlements:read` (`OWNER`, `ADMIN`, `FINANCE`, `VIEWER`; `403` for `OPERATIONS`)
+- **Response (`200 OK`):** `{ ok: true, requestId, data: { settlement: SettlementBatchDetailDto } }` including courier metadata, reconciliation snapshot & import provenance, itemized `items[]` with exact BIGINT poisha breakdown and `businessEventKey`, read-only `allocations[]` (always empty for `SYNTHETIC_TEST`), and `auditLogs[]`. Returns `404 SETTLEMENT_NOT_FOUND` for unknown or cross-tenant IDs. Unsupported methods (`POST`, `PUT`, `PATCH`, `DELETE`) return `405 Method Not Allowed`.

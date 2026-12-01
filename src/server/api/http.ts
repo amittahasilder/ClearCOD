@@ -9,6 +9,7 @@ import { OrderServiceError } from "@/server/services/orders";
 import { ReceiptAllocationError } from "@/server/services/receipt-allocation";
 import { ReconciliationPreviewServiceError } from "@/server/services/reconciliation-preview";
 import { ReconciliationSnapshotServiceError } from "@/server/services/reconciliation-runs";
+import { SettlementServiceError } from "@/server/services/settlements";
 import { ShipmentServiceError } from "@/server/services/shipments";
 import { ApiRateLimitError } from "@/server/api/rate-limit";
 import { ApiValidationError } from "@/server/api/validation";
@@ -116,6 +117,7 @@ function mapReceiptAllocationStatus(error: ReceiptAllocationError): number {
       return 404;
     case "RECEIPT_NOT_RECORDED":
     case "BATCH_NON_POSITIVE_SETTLEMENT":
+    case "SYNTHETIC_SETTLEMENT_NOT_ALLOCATABLE":
     case "COURIER_MISMATCH":
     case "DUPLICATE_ACTIVE_ALLOCATION":
     case "IDEMPOTENCY_KEY_CONFLICT":
@@ -236,6 +238,15 @@ export function mapApiException(
   }
 
   if (error instanceof DiscrepancyServiceError) {
+    return apiError({
+      code: error.code,
+      message: error.message,
+      status: error.statusCode,
+      requestId,
+    });
+  }
+
+  if (error instanceof SettlementServiceError) {
     return apiError({
       code: error.code,
       message: error.message,
