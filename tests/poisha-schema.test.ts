@@ -405,7 +405,8 @@ test("Step 07B API validators, large-bigint decimal serialization, and business 
   // Active Step 07B/07C RBAC policy
   assert.ok(ENFORCED_PERMISSIONS.includes("receipts:allocate"));
   assert.ok(ENFORCED_PERMISSIONS.includes("orders:write"));
-  assert.ok(FUTURE_RESERVED_PERMISSIONS.includes("receipts:write"));
+  assert.ok(ENFORCED_PERMISSIONS.includes("receipts:write"));
+  assert.equal(FUTURE_RESERVED_PERMISSIONS.length, 0);
   assert.equal(roleHasPermission("OWNER", "receipts:allocate"), true);
   assert.equal(roleHasPermission("ADMIN", "receipts:allocate"), true);
   assert.equal(roleHasPermission("FINANCE", "receipts:allocate"), true);

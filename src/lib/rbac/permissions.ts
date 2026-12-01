@@ -31,6 +31,7 @@ export type EnforcedPermission =
   | "settlements:read"
   | "settlements:write"
   | "receipts:read"
+  | "receipts:write"
   | "reports:financial:read"
   | "receipts:allocate"
   | "imports:preview"
@@ -42,12 +43,11 @@ export type EnforcedPermission =
   | "discrepancies:review";
 
 /**
- * Reserved financial write permissions kept inactive until their dedicated
- * creation/reconciliation milestones (Step 10B+).
+ * Reserved financial write permissions kept inactive until future milestones.
  */
-export type FutureReservedPermission = "receipts:write";
+export type FutureReservedPermission = never;
 
-export type Permission = EnforcedPermission | FutureReservedPermission;
+export type Permission = EnforcedPermission;
 
 export const ENFORCED_PERMISSIONS: readonly EnforcedPermission[] = [
   "workspace:read",
@@ -64,6 +64,7 @@ export const ENFORCED_PERMISSIONS: readonly EnforcedPermission[] = [
   "settlements:read",
   "settlements:write",
   "receipts:read",
+  "receipts:write",
   "reports:financial:read",
   "receipts:allocate",
   "imports:preview",
@@ -75,9 +76,8 @@ export const ENFORCED_PERMISSIONS: readonly EnforcedPermission[] = [
   "discrepancies:review",
 ] as const;
 
-export const FUTURE_RESERVED_PERMISSIONS: readonly FutureReservedPermission[] = [
-  "receipts:write",
-] as const;
+export const FUTURE_RESERVED_PERMISSIONS: readonly FutureReservedPermission[] =
+  [] as const;
 
 /**
  * Explicit deny-by-default allowlist matrix per organization role.

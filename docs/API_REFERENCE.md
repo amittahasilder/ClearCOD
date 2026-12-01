@@ -333,3 +333,28 @@ All endpoints enforce live verified session authentication, active workspace sel
 ### `GET /api/settlements/[id]`
 - **Permission:** `settlements:read` (`OWNER`, `ADMIN`, `FINANCE`, `VIEWER`; `403` for `OPERATIONS`)
 - **Response (`200 OK`):** `{ ok: true, requestId, data: { settlement: SettlementBatchDetailDto } }` including courier metadata, reconciliation snapshot & import provenance, itemized `items[]` with exact BIGINT poisha breakdown and `businessEventKey`, read-only `allocations[]` (always empty for `SYNTHETIC_TEST`), and `auditLogs[]`. Returns `404 SETTLEMENT_NOT_FOUND` for unknown or cross-tenant IDs. Unsupported methods (`POST`, `PUT`, `PATCH`, `DELETE`) return `405 Method Not Allowed`.
+
+---
+
+## 8. Secure Merchant Receipt Management Endpoints (Step 10B)
+
+All endpoints enforce live verified session authentication, active workspace selection, `Cache-Control: private, no-store`, `Vary: Cookie`, and `X-Request-Id`. `OPERATIONS` and `SUSPENDED` memberships receive `403 FORBIDDEN`.
+
+### `GET /api/receipts`
+- **Permission:** `receipts:read` (`OWNER`, `ADMIN`, `FINANCE`, `VIEWER`; `403` for `OPERATIONS`)
+- **Query Params:** `page`, `limit`, `status` (`RECORDED | REVERSED`), `provenanceClass` (`LEGACY_UNCLASSIFIED | SYNTHETIC_TEST`), `paymentChannel` (`BANK_TRANSFER | MFS | CASH | OTHER`), `courierId` (UUID), `dateFrom`/`dateTo` (`YYYY-MM-DD`), `search` (`reference` or `transactionRef`), `sortBy` (`receivedDate | createdAt | amountPoisha | reference`), `sortDir` (`asc | desc`).
+- **Response (`200 OK`):** `{ ok: true, requestId, data: { items: ReceiptRecordDto[], syntheticTestNotice }, meta: { pagination } }` including `provenanceClass`, `isSyntheticTest`, `eligibleForRealAllocation`, `transactionRef`, and exact BIGINT `amountPoisha`/`allocatedPoisha`/`remainingPoisha` strings.
+
+### `POST /api/receipts`
+- **Permission:** `receipts:write` (`OWNER`, `ADMIN`, `FINANCE` ONLY; `403` for `VIEWER` and `OPERATIONS`)
+- **Required Protection:** Same-origin CSRF check (`403 INVALID_ORIGIN`), `Content-Type: application/json` (`415`), `16 KiB` body cap (`413`), rate limit (`20` creates / `60`s -> `429`), server synthetic allowlist & production fail-closed guard (`403`), strict JSON allowlist (`courierId`, `reference`, `receivedDate`, `amountBdt` and/or `amountPoisha`, `paymentChannel`, optional `transactionRef`, optional `note`, `idempotencyKey` or `Idempotency-Key` header). Any client-supplied identity, status, allocated balance, or provenance fields return `400 INVALID_INPUT`.
+- **Execution Semantics:** Parses monetary strings with pure `BigInt` arithmetic (zero floats), calls `public.app_create_synthetic_receipt(...)` (`clearcod_receipt_definer`), enforces active courier membership, case-insensitive active reference uniqueness, actor-bound idempotency, and atomically writes `public.receipts` (`provenance_class = 'SYNTHETIC_TEST'`, `eligible_for_real_allocation = false`) + `public.audit_logs` (`RECEIPT_SYNTHETIC_CREATED`).
+- **Responses:**
+  - `201 Created`: `{ ok: true, requestId, data: { receipt } }`.
+  - `200 OK` + `Idempotency-Replayed: true`: exact actor + payload replay.
+  - `404 Not Found`: `COURIER_NOT_FOUND`.
+  - `409 Conflict`: `IDEMPOTENCY_KEY_CONFLICT`, `DUPLICATE_RECEIPT_REFERENCE`, or `COURIER_INACTIVE`.
+
+### `GET /api/receipts/[id]`
+- **Permission:** `receipts:read` (`OWNER`, `ADMIN`, `FINANCE`, `VIEWER`; `403` for `OPERATIONS`)
+- **Response (`200 OK`):** `{ ok: true, requestId, data: { receipt: ReceiptDetailDto } }` including courier metadata, provenance notice, exact recorded/allocated/unallocated balances, read-only `allocations[]` (always empty for `SYNTHETIC_TEST`), and immutable `auditLogs[]`, or `404 RECEIPT_NOT_FOUND`. Unsupported methods (`POST`, `PUT`, `PATCH`, `DELETE`) return `405 Method Not Allowed`.

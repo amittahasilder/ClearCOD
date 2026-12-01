@@ -162,6 +162,20 @@
       "when": 1795990060000,
       "tag": "0022_settlement_write_gateway_security",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796000000000,
+      "tag": "0023_receipt_provenance_and_integrity",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796000060000,
+      "tag": "0024_receipt_write_gateway_security",
+      "breakpoints": true
     }
   ]
 }

@@ -150,12 +150,19 @@ export interface SettlementBatchDto {
   readonly updatedAt: string;
 }
 
+export type ReceiptProvenanceClass = "LEGACY_UNCLASSIFIED" | "SYNTHETIC_TEST";
+
 export interface ReceiptRecordDto {
   readonly id: string;
   readonly courierId: string;
   readonly courierCode: string;
   readonly courierDisplayName: string;
+  readonly recordedByUserId: string;
+  readonly provenanceClass: ReceiptProvenanceClass;
+  readonly isSyntheticTest: boolean;
+  readonly eligibleForRealAllocation: boolean;
   readonly reference: string;
+  readonly transactionRef: string | null;
   readonly receivedDate: string;
   readonly currencyCode: string;
   readonly amountPoisha: string;
@@ -336,7 +343,8 @@ export async function queryDashboardSummaryInTenantTx(
                 COALESCE(SUM(amount_poisha::numeric), 0)::text AS recorded_receipts_poisha
            FROM public.receipts
           WHERE organization_id = $1
-            AND status = 'RECORDED'`,
+            AND status = 'RECORDED'
+            AND provenance_class <> 'SYNTHETIC_TEST'`,
         [organization.id],
       ),
       client.query<{
@@ -349,9 +357,13 @@ export async function queryDashboardSummaryInTenantTx(
            JOIN public.settlement_batches AS sb
              ON sb.organization_id = ra.organization_id
             AND sb.id = ra.settlement_batch_id
+           JOIN public.receipts AS rc
+             ON rc.organization_id = ra.organization_id
+            AND rc.id = ra.receipt_id
           WHERE ra.organization_id = $1
             AND ra.status = 'ACTIVE'
-            AND sb.provenance_class <> 'SYNTHETIC_TEST'`,
+            AND sb.provenance_class <> 'SYNTHETIC_TEST'
+            AND rc.provenance_class <> 'SYNTHETIC_TEST'`,
         [organization.id],
       ),
     ]);
@@ -1041,6 +1053,10 @@ export async function listSettlements(
 }
 
 const RECEIPT_STATUSES = ["RECORDED", "REVERSED"] as const;
+const RECEIPT_PROVENANCE_CLASSES = [
+  "LEGACY_UNCLASSIFIED",
+  "SYNTHETIC_TEST",
+] as const;
 const PAYMENT_CHANNELS = ["BANK_TRANSFER", "MFS", "CASH", "OTHER"] as const;
 const RECEIPT_SORT_COLUMNS = {
   receivedDate: "r.received_date",
@@ -1058,6 +1074,11 @@ export async function listReceipts(
 }> {
   const pagination = parsePagination(searchParams);
   const status = parseOptionalEnumParam(searchParams, "status", RECEIPT_STATUSES);
+  const provenanceClass = parseOptionalEnumParam(
+    searchParams,
+    "provenanceClass",
+    RECEIPT_PROVENANCE_CLASSES,
+  );
   const paymentChannel = parseOptionalEnumParam(
     searchParams,
     "paymentChannel",
@@ -1091,6 +1112,10 @@ export async function listReceipts(
         params.push(status);
         conditions.push(`r.status = $${params.length}`);
       }
+      if (provenanceClass) {
+        params.push(provenanceClass);
+        conditions.push(`r.provenance_class = $${params.length}`);
+      }
       if (paymentChannel) {
         params.push(paymentChannel);
         conditions.push(`r.payment_channel = $${params.length}`);
@@ -1109,7 +1134,9 @@ export async function listReceipts(
       }
       if (search) {
         params.push(`%${escapeSqlLikePattern(search)}%`);
-        conditions.push(`r.reference ILIKE $${params.length} ESCAPE '\\'`);
+        conditions.push(
+          `(r.reference ILIKE $${params.length} ESCAPE '\\' OR COALESCE(r.transaction_ref, '') ILIKE $${params.length} ESCAPE '\\')`,
+        );
       }
 
       const whereSql = conditions.join(" AND ");
@@ -1128,7 +1155,11 @@ export async function listReceipts(
         courier_id: string;
         courier_code: string;
         courier_display_name: string;
+        recorded_by_user_id: string;
+        provenance_class: ReceiptProvenanceClass;
+        eligible_for_real_allocation: boolean;
         reference: string;
+        transaction_ref: string | null;
         received_date: string;
         currency_code: string;
         amount_poisha: string;
@@ -1143,7 +1174,11 @@ export async function listReceipts(
            SELECT r.id,
                   r.organization_id,
                   r.courier_id,
+                  r.recorded_by_user_id,
+                  r.provenance_class,
+                  r.eligible_for_real_allocation,
                   r.reference,
+                  r.transaction_ref,
                   r.received_date,
                   r.currency_code,
                   r.amount_poisha,
@@ -1170,7 +1205,11 @@ export async function listReceipts(
                 r.courier_id,
                 c.code AS courier_code,
                 c.display_name AS courier_display_name,
+                r.recorded_by_user_id,
+                r.provenance_class,
+                r.eligible_for_real_allocation,
                 r.reference,
+                r.transaction_ref,
                 r.received_date::text AS received_date,
                 r.currency_code,
                 r.amount_poisha::text AS amount_poisha,
@@ -1197,12 +1236,18 @@ export async function listReceipts(
           "allocated_poisha",
         );
         const remaining = amount - allocated;
+        const isSyntheticTest = r.provenance_class === "SYNTHETIC_TEST";
         return {
           id: r.id,
           courierId: r.courier_id,
           courierCode: r.courier_code,
           courierDisplayName: r.courier_display_name,
+          recordedByUserId: r.recorded_by_user_id,
+          provenanceClass: r.provenance_class,
+          isSyntheticTest,
+          eligibleForRealAllocation: r.eligible_for_real_allocation,
           reference: r.reference,
+          transactionRef: r.transaction_ref,
           receivedDate: r.received_date,
           currencyCode: r.currency_code.trim(),
           amountPoisha: amount.toString(),

@@ -750,6 +750,17 @@ export const receipts = pgTable(
     status: text("status").notNull().default("RECORDED"),
     rowVersion: integer("row_version").notNull().default(1),
     note: text("note").notNull().default(""),
+    provenanceClass: text("provenance_class")
+      .notNull()
+      .default("LEGACY_UNCLASSIFIED"),
+    eligibleForRealAllocation: boolean("eligible_for_real_allocation")
+      .notNull()
+      .default(false),
+    transactionRef: text("transaction_ref"),
+    idempotencyKey: text("idempotency_key"),
+    idempotencyActorUserId: uuid("idempotency_actor_user_id"),
+    idempotencyPayloadHash: char("idempotency_payload_hash", { length: 64 }),
+    idempotencyResponse: jsonb("idempotency_response"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
