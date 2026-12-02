@@ -13,7 +13,15 @@ import { ReconciliationPreviewServiceError } from "@/server/services/reconciliat
 import { ReconciliationSnapshotServiceError } from "@/server/services/reconciliation-runs";
 import { SettlementServiceError } from "@/server/services/settlements";
 import { ShipmentServiceError } from "@/server/services/shipments";
-import { ApiRateLimitError } from "@/server/api/rate-limit";
+import {
+  ApiRateLimitError,
+  RateLimitServiceUnavailableError,
+} from "@/server/api/rate-limit";
+import {
+  EmailConfigurationError,
+  EmailProviderError,
+  EmailServiceUnavailableError,
+} from "@/server/email/service";
 import { ApiValidationError } from "@/server/api/validation";
 
 const SAFE_REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{8,64}$/;
@@ -162,6 +170,28 @@ export function mapApiException(
       status: 429,
       requestId,
       headers: { "Retry-After": String(error.retryAfterSeconds) },
+    });
+  }
+
+  if (error instanceof RateLimitServiceUnavailableError) {
+    return apiError({
+      code: error.code,
+      message: error.message,
+      status: 503,
+      requestId,
+    });
+  }
+
+  if (
+    error instanceof EmailProviderError ||
+    error instanceof EmailServiceUnavailableError ||
+    error instanceof EmailConfigurationError
+  ) {
+    return apiError({
+      code: error.code,
+      message: error.message,
+      status: 503,
+      requestId,
     });
   }
 

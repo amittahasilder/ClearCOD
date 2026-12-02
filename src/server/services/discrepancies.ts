@@ -493,7 +493,7 @@ export async function listDiscrepancyCases(
     requestHeaders,
     { requiredPermission: "discrepancies:read" },
     async ({ client, organization, session }) => {
-      checkApiRateLimit({
+      await checkApiRateLimit({
         scope: "api:read:discrepancies",
         key: `${session.authUserId}:${organization.id}`,
         limit: READ_DISCREPANCIES_RATE_LIMIT,
@@ -881,7 +881,7 @@ export async function getDiscrepancyCaseDetail(
     requestHeaders,
     { requiredPermission: "discrepancies:read" },
     async ({ client, organization, session, identity }) => {
-      checkApiRateLimit({
+      await checkApiRateLimit({
         scope: "api:read:discrepancy-detail",
         key: `${session.authUserId}:${organization.id}`,
         limit: READ_DISCREPANCIES_RATE_LIMIT,
@@ -934,7 +934,7 @@ export async function transitionDiscrepancyCase(
     requestHeaders,
     { requiredPermission: "discrepancies:review" },
     async ({ client, organization, session, identity }) => {
-      checkApiRateLimit({
+      await checkApiRateLimit({
         scope: "api:write:discrepancy-review",
         key: `${session.authUserId}:${organization.id}`,
         limit: REVIEW_DISCREPANCY_RATE_LIMIT,

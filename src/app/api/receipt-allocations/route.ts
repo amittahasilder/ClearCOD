@@ -5,15 +5,11 @@ import {
   mapApiException,
   resolveRequestId,
 } from "@/server/api/http";
-import { checkApiRateLimit } from "@/server/api/rate-limit";
 import { validateReceiptAllocationRequest } from "@/server/api/validation";
 import { validateSameOriginRequest } from "@/server/auth/origin-guard";
 import { formatExactBigIntPoishaToDecimal } from "@/server/db/poisha";
 import { listReceiptAllocations } from "@/server/services/business-reads";
 import { executeAuthenticatedReceiptAllocation } from "@/server/services/financial-allocation-gateway";
-
-const ALLOCATION_WRITE_LIMIT = 40;
-const ALLOCATION_WRITE_WINDOW_MS = 60_000;
 
 export async function GET(request: Request): Promise<Response> {
   const requestId = resolveRequestId(request.headers);
@@ -68,18 +64,7 @@ export async function POST(request: Request): Promise<Response> {
       request.headers.get("idempotency-key"),
     );
 
-    // 3. Pre-auth IP/origin-level rate limit bucket before DB mutation
-    const rateKey =
-      request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-      "loopback";
-    checkApiRateLimit({
-      scope: "api:write:receipt-allocations",
-      key: `${rateKey}:${parsed.receiptId}`,
-      limit: ALLOCATION_WRITE_LIMIT,
-      windowMs: ALLOCATION_WRITE_WINDOW_MS,
-    });
-
-    // 4. Execute through authenticated RBAC + DB SECURITY DEFINER gateway
+    // 3. Execute through authenticated RBAC + trusted distributed rate limiter + DB gateway
     const { result } = await executeAuthenticatedReceiptAllocation(
       request.headers,
       {

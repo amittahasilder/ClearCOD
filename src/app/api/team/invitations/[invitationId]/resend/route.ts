@@ -62,9 +62,13 @@ export async function POST(
     );
   } catch (error: unknown) {
     if (error instanceof TeamServiceError) {
+      const headers: Record<string, string> = { "Cache-Control": "no-store" };
+      if (error.retryAfterSeconds) {
+        headers["Retry-After"] = String(error.retryAfterSeconds);
+      }
       return NextResponse.json(
         { code: error.code, message: error.message },
-        { status: error.statusCode, headers: { "Cache-Control": "no-store" } },
+        { status: error.statusCode, headers },
       );
     }
     return NextResponse.json(

@@ -12,6 +12,7 @@ import { getAuthDb } from "@/server/auth/auth-db";
 import { betterAuthDrizzleSchema } from "@/server/db/auth-schema";
 import {
   createEmailDeliveryService,
+  EmailProviderError,
   resolveTokenExpirations,
 } from "@/server/email/service";
 
@@ -86,12 +87,23 @@ function createAuthInstance() {
       resetPasswordTokenExpiresIn: cfg.tokenExpirations.passwordResetExpiresIn,
       revokeSessionsOnPasswordReset: true,
       sendResetPassword: async ({ user, url }) => {
-        await emailService.sendPasswordResetEmail({
-          recipientName: user.name,
-          recipientEmail: user.email,
-          resetUrl: url,
-          expiresInSeconds: cfg.tokenExpirations.passwordResetExpiresIn,
-        });
+        try {
+          await emailService.sendPasswordResetEmail({
+            recipientName: user.name,
+            recipientEmail: user.email,
+            resetUrl: url,
+            expiresInSeconds: cfg.tokenExpirations.passwordResetExpiresIn,
+          });
+        } catch (err) {
+          // Prevent account enumeration during transient email provider failures:
+          // unconfigured/misconfigured transport is already rejected pre-lookup by
+          // preflightEmailDelivery (503). Swallowing transient provider errors here
+          // guarantees identical generic responses for known vs unknown emails.
+          if (err instanceof EmailProviderError) {
+            return;
+          }
+          throw err;
+        }
       },
       onPasswordReset: async ({ user }) => {
         try {

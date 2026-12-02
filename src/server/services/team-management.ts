@@ -16,10 +16,18 @@ import {
   roleHasPermission,
   type NonOwnerOrganizationRole,
 } from "@/lib/rbac/permissions";
+import {
+  ApiRateLimitError,
+  buildAuthenticatedRateLimitKey,
+  buildUserRateLimitKey,
+  enforceRateLimitPolicy,
+  RateLimitServiceUnavailableError,
+} from "@/server/api/rate-limit";
 import { getAppDbPool } from "@/server/db/app-db";
 import {
   createEmailDeliveryService,
   EmailConfigurationError,
+  EmailProviderError,
   EmailServiceUnavailableError,
   resolveEmailTransportPolicy,
 } from "@/server/email/service";
@@ -75,17 +83,26 @@ export type TeamErrorCode =
   | "MEMBERSHIP_SUSPENDED"
   | "TARGET_MEMBER_NOT_FOUND"
   | "EMAIL_SERVICE_UNAVAILABLE"
+  | "RATE_LIMIT_EXCEEDED"
+  | "RATE_LIMIT_SERVICE_UNAVAILABLE"
   | "TEAM_SERVICE_ERROR";
 
 export class TeamServiceError extends Error {
   readonly code: TeamErrorCode;
   readonly statusCode: number;
+  readonly retryAfterSeconds?: number;
 
-  constructor(code: TeamErrorCode, statusCode: number, message: string) {
+  constructor(
+    code: TeamErrorCode,
+    statusCode: number,
+    message: string,
+    retryAfterSeconds?: number,
+  ) {
     super(message);
     this.name = "TeamServiceError";
     this.code = code;
     this.statusCode = statusCode;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
@@ -200,9 +217,25 @@ function mapOrgServiceError(error: unknown): never {
 
 function mapPgTeamError(error: unknown): never {
   if (error instanceof TeamServiceError) throw error;
+  if (error instanceof ApiRateLimitError) {
+    throw new TeamServiceError(
+      "RATE_LIMIT_EXCEEDED",
+      429,
+      error.message,
+      error.retryAfterSeconds,
+    );
+  }
+  if (error instanceof RateLimitServiceUnavailableError) {
+    throw new TeamServiceError(
+      "RATE_LIMIT_SERVICE_UNAVAILABLE",
+      503,
+      error.message,
+    );
+  }
   if (
     error instanceof EmailServiceUnavailableError ||
-    error instanceof EmailConfigurationError
+    error instanceof EmailConfigurationError ||
+    error instanceof EmailProviderError
   ) {
     throw new TeamServiceError(
       "EMAIL_SERVICE_UNAVAILABLE",
@@ -546,6 +579,18 @@ export async function inviteOrganizationMember(
     );
   }
 
+  try {
+    await enforceRateLimitPolicy({
+      policyId: "team:invitation-create",
+      key: buildAuthenticatedRateLimitKey({
+        organizationId: context.organization.id,
+        actorUserId: context.identity.domainUserId,
+      }),
+    });
+  } catch (err) {
+    mapPgTeamError(err);
+  }
+
   assertEmailTransportConfigured();
 
   const rawToken = generateRawInvitationToken();
@@ -598,6 +643,7 @@ export async function inviteOrganizationMember(
       roleLabel: ROLE_LABELS[rawRole],
       invitationUrl,
       expiresInSeconds: DEFAULT_INVITATION_EXPIRES_IN_SECONDS,
+      operationKey: `invite-create:${row.invitation_id}:${tokenHash.slice(0, 16)}`,
     });
 
     await client.query("COMMIT");
@@ -652,6 +698,19 @@ export async function resendOrganizationInvitation(
     );
   }
 
+  try {
+    await enforceRateLimitPolicy({
+      policyId: "team:invitation-resend",
+      key: buildAuthenticatedRateLimitKey({
+        organizationId: context.organization.id,
+        actorUserId: context.identity.domainUserId,
+        resourceId: invitationId,
+      }),
+    });
+  } catch (err) {
+    mapPgTeamError(err);
+  }
+
   assertEmailTransportConfigured();
 
   const rawToken = generateRawInvitationToken();
@@ -703,6 +762,7 @@ export async function resendOrganizationInvitation(
       roleLabel: ROLE_LABELS[row.role],
       invitationUrl,
       expiresInSeconds: DEFAULT_INVITATION_EXPIRES_IN_SECONDS,
+      operationKey: `invite-resend:${row.invitation_id}:${tokenHash.slice(0, 16)}`,
     });
 
     await client.query("COMMIT");
@@ -878,6 +938,15 @@ export async function acceptOrganizationInvitationByRawToken(
       400,
       "Invalid invitation token.",
     );
+  }
+
+  try {
+    await enforceRateLimitPolicy({
+      policyId: "team:invitation-accept",
+      key: buildUserRateLimitKey(resolved.identity.domainUserId),
+    });
+  } catch (err) {
+    mapPgTeamError(err);
   }
 
   const tokenHash = hashInvitationToken(trimmed);

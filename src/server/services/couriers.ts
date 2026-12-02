@@ -191,7 +191,7 @@ export async function listCouriersForOrganization(
     requestHeaders,
     { requiredPermission: "couriers:read" },
     async ({ client, organization, session, membership }) => {
-      checkApiRateLimit({
+      await checkApiRateLimit({
         scope: "api:read:couriers",
         key: `${session.authUserId}:${organization.id}`,
         limit: COURIER_READ_LIMIT,
@@ -312,7 +312,7 @@ export async function getCourierDetailById(
     requestHeaders,
     { requiredPermission: "couriers:read" },
     async ({ client, organization, session, membership }) => {
-      checkApiRateLimit({
+      await checkApiRateLimit({
         scope: "api:read:couriers",
         key: `${session.authUserId}:${organization.id}`,
         limit: COURIER_READ_LIMIT,
@@ -384,7 +384,7 @@ export async function createCourierForOrganization(
     requestHeaders,
     { requiredPermission: "couriers:write" },
     async ({ client, organization, session }) => {
-      checkApiRateLimit({
+      await checkApiRateLimit({
         scope: "api:write:couriers",
         key: `${session.authUserId}:${organization.id}`,
         limit: COURIER_WRITE_LIMIT,
@@ -454,7 +454,7 @@ export async function updateCourierForOrganization(
     requestHeaders,
     { requiredPermission: "couriers:write" },
     async ({ client, organization, session }) => {
-      checkApiRateLimit({
+      await checkApiRateLimit({
         scope: "api:write:couriers",
         key: `${session.authUserId}:${organization.id}`,
         limit: COURIER_WRITE_LIMIT,

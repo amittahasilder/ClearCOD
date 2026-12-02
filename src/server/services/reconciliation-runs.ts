@@ -702,7 +702,7 @@ export async function saveReconciliationRun(
     requestHeaders,
     { requiredPermission: "reconciliation:write" },
     async ({ client, organization, session, identity }) => {
-      checkApiRateLimit({
+      await checkApiRateLimit({
         scope: "api:write:reconciliation-runs",
         key: `${session.authUserId}:${organization.id}`,
         limit: SAVE_RUN_RATE_LIMIT,
@@ -1032,7 +1032,7 @@ export async function listReconciliationRuns(
     requestHeaders,
     { requiredPermission: "reconciliation:read" },
     async ({ client, organization, session, identity }) => {
-      checkApiRateLimit({
+      await checkApiRateLimit({
         scope: "api:read:reconciliation-runs",
         key: `${session.authUserId}:${organization.id}`,
         limit: READ_RUNS_RATE_LIMIT,
@@ -1222,7 +1222,7 @@ export async function getReconciliationRunDetail(
     requestHeaders,
     { requiredPermission: "reconciliation:read" },
     async ({ client, organization, session, identity }) => {
-      checkApiRateLimit({
+      await checkApiRateLimit({
         scope: "api:read:reconciliation-run-detail",
         key: `${session.authUserId}:${organization.id}`,
         limit: READ_RUNS_RATE_LIMIT,

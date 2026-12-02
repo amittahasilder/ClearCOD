@@ -167,7 +167,7 @@ export async function listImportHistory(
     requestHeaders,
     { requiredPermission: "imports:history:read" },
     async ({ client, organization, session }) => {
-      checkApiRateLimit({
+      await checkApiRateLimit({
         scope: "api:read:imports-history",
         key: `${session.authUserId}:${organization.id}`,
         limit: IMPORT_HISTORY_READ_RATE_LIMIT,
@@ -300,7 +300,7 @@ export async function getImportHistoryDetail(
     requestHeaders,
     { requiredPermission: "imports:history:read" },
     async ({ client, organization, session }) => {
-      checkApiRateLimit({
+      await checkApiRateLimit({
         scope: "api:read:imports-history",
         key: `${session.authUserId}:${organization.id}`,
         limit: IMPORT_HISTORY_READ_RATE_LIMIT,
@@ -424,7 +424,7 @@ export async function listImportHistoryRows(
     requestHeaders,
     { requiredPermission: "imports:history:read" },
     async ({ client, organization, session }) => {
-      checkApiRateLimit({
+      await checkApiRateLimit({
         scope: "api:read:imports-history",
         key: `${session.authUserId}:${organization.id}`,
         limit: IMPORT_HISTORY_READ_RATE_LIMIT,

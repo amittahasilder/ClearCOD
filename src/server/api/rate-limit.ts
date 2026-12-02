@@ -1,65 +1,48 @@
-export class ApiRateLimitError extends Error {
-  readonly retryAfterSeconds: number;
+import {
+  ApiRateLimitError,
+  RateLimitServiceUnavailableError,
+  consumeRateLimit,
+  enforceRateLimitPolicy,
+} from "@/server/rate-limit/engine";
+import {
+  buildAuthenticatedRateLimitKey,
+  buildUserRateLimitKey,
+  resolveUntrustedEdgeRateLimitKey,
+} from "@/server/rate-limit/identity";
+import {
+  RATE_LIMIT_POLICIES,
+  type RateLimitPolicyId,
+} from "@/server/rate-limit/policies";
 
-  constructor(retryAfterSeconds: number) {
-    super("Too many requests. Please slow down and try again shortly.");
-    this.name = "ApiRateLimitError";
-    this.retryAfterSeconds = retryAfterSeconds;
-  }
-}
+export {
+  ApiRateLimitError,
+  RateLimitServiceUnavailableError,
+  RATE_LIMIT_POLICIES,
+  buildAuthenticatedRateLimitKey,
+  buildUserRateLimitKey,
+  enforceRateLimitPolicy,
+  resolveUntrustedEdgeRateLimitKey,
+  type RateLimitPolicyId,
+};
 
-interface BucketEntry {
-  readonly count: number;
-  readonly windowStartMs: number;
-}
-
-const MAX_BUCKETS = 10_000;
-const globalBuckets = new Map<string, BucketEntry>();
-
-export function checkApiRateLimit(options: {
+/**
+ * Distributed-ready API rate limiter.
+ *
+ * - In production (NODE_ENV=production): uses Upstash Redis and fails closed
+ *   with 503 RateLimitServiceUnavailableError if Redis is unconfigured,
+ *   unreachable, or times out. Never silently falls back to memory.
+ * - In local development/test: uses Upstash when configured, or explicit
+ *   in-memory store when local.
+ */
+export async function checkApiRateLimit(options: {
   readonly scope: string;
   readonly key: string;
   readonly limit: number;
   readonly windowMs: number;
-}): { readonly remaining: number; readonly resetAtMs: number } {
-  const now = Date.now();
-  const compositeKey = `${options.scope}:${options.key}`;
-  const existing = globalBuckets.get(compositeKey);
-
-  if (!existing || now - existing.windowStartMs >= options.windowMs) {
-    if (globalBuckets.size >= MAX_BUCKETS) {
-      // Evict expired entries first, then oldest entry if still full
-      for (const [k, v] of globalBuckets.entries()) {
-        if (now - v.windowStartMs >= options.windowMs) {
-          globalBuckets.delete(k);
-        }
-      }
-      if (globalBuckets.size >= MAX_BUCKETS) {
-        const firstKey = globalBuckets.keys().next().value;
-        if (firstKey !== undefined) {
-          globalBuckets.delete(firstKey);
-        }
-      }
-    }
-    globalBuckets.set(compositeKey, { count: 1, windowStartMs: now });
-    return {
-      remaining: Math.max(0, options.limit - 1),
-      resetAtMs: now + options.windowMs,
-    };
-  }
-
-  if (existing.count >= options.limit) {
-    const retryAfterMs = Math.max(1_000, existing.windowStartMs + options.windowMs - now);
-    throw new ApiRateLimitError(Math.ceil(retryAfterMs / 1_000));
-  }
-
-  const nextCount = existing.count + 1;
-  globalBuckets.set(compositeKey, {
-    count: nextCount,
-    windowStartMs: existing.windowStartMs,
-  });
-  return {
-    remaining: Math.max(0, options.limit - nextCount),
-    resetAtMs: existing.windowStartMs + options.windowMs,
-  };
+}): Promise<{
+  readonly remaining: number;
+  readonly resetAtMs: number;
+  readonly backend: "upstash" | "memory" | "custom";
+}> {
+  return consumeRateLimit(options);
 }

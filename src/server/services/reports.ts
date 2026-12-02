@@ -650,7 +650,7 @@ export async function getFinancialOverviewReport(
     requestHeaders,
     { requiredPermission: "reports:financial:read", readOnlySnapshot: true },
     async ({ client, organization, membership, session }) => {
-      checkApiRateLimit({
+      await checkApiRateLimit({
         scope: "api:reports:read",
         key: `${session.authUserId}:${organization.id}`,
         limit: REPORT_READ_RATE_LIMIT,
@@ -1021,7 +1021,7 @@ export async function getSettlementsReport(
     requestHeaders,
     { requiredPermission: "reports:financial:read", readOnlySnapshot: true },
     async ({ client, organization, session }) => {
-      checkApiRateLimit({
+      await checkApiRateLimit({
         scope: "api:reports:read",
         key: `${session.authUserId}:${organization.id}`,
         limit: REPORT_READ_RATE_LIMIT,
@@ -1240,7 +1240,7 @@ export async function getCouriersReport(
     requestHeaders,
     { requiredPermission: "reports:financial:read", readOnlySnapshot: true },
     async ({ client, organization, session }) => {
-      checkApiRateLimit({
+      await checkApiRateLimit({
         scope: "api:reports:read",
         key: `${session.authUserId}:${organization.id}`,
         limit: REPORT_READ_RATE_LIMIT,
@@ -1509,7 +1509,7 @@ export async function getReceiptsReport(
     requestHeaders,
     { requiredPermission: "reports:financial:read", readOnlySnapshot: true },
     async ({ client, organization, session }) => {
-      checkApiRateLimit({
+      await checkApiRateLimit({
         scope: "api:reports:read",
         key: `${session.authUserId}:${organization.id}`,
         limit: REPORT_READ_RATE_LIMIT,
@@ -1734,7 +1734,7 @@ export async function getOutstandingReport(
     requestHeaders,
     { requiredPermission: "reports:financial:read", readOnlySnapshot: true },
     async ({ client, organization, session }) => {
-      checkApiRateLimit({
+      await checkApiRateLimit({
         scope: "api:reports:read",
         key: `${session.authUserId}:${organization.id}`,
         limit: REPORT_READ_RATE_LIMIT,
@@ -1998,7 +1998,7 @@ export async function getDiscrepanciesReport(
           "Financial reporting permission is required.",
         );
       }
-      checkApiRateLimit({
+      await checkApiRateLimit({
         scope: "api:reports:read",
         key: `${session.authUserId}:${organization.id}`,
         limit: REPORT_READ_RATE_LIMIT,
@@ -2265,7 +2265,7 @@ export async function getShipmentsReport(
     requestHeaders,
     { requiredPermission: "reports:operational:read", readOnlySnapshot: true },
     async ({ client, organization, session }) => {
-      checkApiRateLimit({
+      await checkApiRateLimit({
         scope: "api:reports:read",
         key: `${session.authUserId}:${organization.id}`,
         limit: REPORT_READ_RATE_LIMIT,
@@ -2501,7 +2501,7 @@ export async function exportReportCsv(
         assertProvenancePolicy(organization.id, provenanceClass);
       }
 
-      checkApiRateLimit({
+      await checkApiRateLimit({
         scope: "api:reports:export",
         key: `${session.authUserId}:${organization.id}`,
         limit: REPORT_EXPORT_RATE_LIMIT,

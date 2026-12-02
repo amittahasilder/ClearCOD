@@ -86,15 +86,16 @@ export async function POST(request: Request): Promise<Response> {
     return response;
   } catch (error: unknown) {
     if (error instanceof TeamServiceError) {
+      const headers: Record<string, string> = {
+        "Cache-Control": "no-store",
+        "Referrer-Policy": "no-referrer",
+      };
+      if (error.retryAfterSeconds) {
+        headers["Retry-After"] = String(error.retryAfterSeconds);
+      }
       return NextResponse.json(
         { code: error.code, message: error.message },
-        {
-          status: error.statusCode,
-          headers: {
-            "Cache-Control": "no-store",
-            "Referrer-Policy": "no-referrer",
-          },
-        },
+        { status: error.statusCode, headers },
       );
     }
     return NextResponse.json(

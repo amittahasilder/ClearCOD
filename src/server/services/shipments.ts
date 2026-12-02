@@ -380,7 +380,7 @@ export async function listShipmentsWithSummary(
     requestHeaders,
     { requiredPermission: "shipments:read" },
     async ({ client, organization, session, membership }) => {
-      checkApiRateLimit({
+      await checkApiRateLimit({
         scope: "api:read:shipments",
         key: `${session.authUserId}:${organization.id}`,
         limit: SHIPMENT_READ_LIMIT,
@@ -608,7 +608,7 @@ export async function getShipmentDetailById(
     requestHeaders,
     { requiredPermission: "shipments:read" },
     async ({ client, organization, session, membership }) => {
-      checkApiRateLimit({
+      await checkApiRateLimit({
         scope: "api:read:shipments",
         key: `${session.authUserId}:${organization.id}`,
         limit: SHIPMENT_READ_LIMIT,
@@ -847,7 +847,7 @@ export async function createShipmentForOrganization(
     requestHeaders,
     { requiredPermission: "shipments:write" },
     async ({ client, organization, session }) => {
-      checkApiRateLimit({
+      await checkApiRateLimit({
         scope: "api:write:shipments",
         key: `${session.authUserId}:${organization.id}`,
         limit: SHIPMENT_WRITE_LIMIT,
@@ -968,7 +968,7 @@ export async function updateShipmentForOrganization(
     requestHeaders,
     { requiredPermission: "shipments:write" },
     async ({ client, organization, session }) => {
-      checkApiRateLimit({
+      await checkApiRateLimit({
         scope: "api:write:shipments",
         key: `${session.authUserId}:${organization.id}`,
         limit: SHIPMENT_WRITE_LIMIT,
@@ -1113,7 +1113,7 @@ export async function transitionShipmentStatusForOrganization(
     requestHeaders,
     { requiredPermission: "shipments:write" },
     async ({ client, organization, session }) => {
-      checkApiRateLimit({
+      await checkApiRateLimit({
         scope: "api:write:shipments",
         key: `${session.authUserId}:${organization.id}`,
         limit: SHIPMENT_WRITE_LIMIT,

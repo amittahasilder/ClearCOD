@@ -28,17 +28,22 @@
     "test:payment-reconciliation": "node --test tests/integration/payment-reconciliation.integration.test.ts",
     "test:reports": "node --test tests/integration/reports.integration.test.ts",
     "test:security-hardening": "node --test tests/integration/security-hardening.integration.test.ts",
+    "test:rate-limit-email": "node --test tests/rate-limit-and-email.test.ts",
+    "test:rate-limit-email:live": "node --test tests/integration/rate-limit-email.integration.test.ts",
     "test:csv": "node --test tests/csv-import-parser.test.ts",
     "db:check": "node scripts/db-check.ts",
     "db:verify-role": "node scripts/db-verify-app-role.ts"
   },
   "dependencies": {
+    "@upstash/ratelimit": "^2.2.4",
+    "@upstash/redis": "^1.41.1",
     "better-auth": "^1.7.28",
     "drizzle-orm": "^0.45.4",
     "next": "16.4.6",
     "pg": "^8.23.1",
     "react": "19.3.0",
     "react-dom": "19.3.0",
+    "resend": "^6.41.0",
     "server-only": "^0.0.1"
   },
   "devDependencies": {

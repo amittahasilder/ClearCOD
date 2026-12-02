@@ -841,7 +841,7 @@ export async function generateReconciliationPreview(
     requestHeaders,
     { requiredPermission: "reconciliation:read" },
     async ({ client, organization, session, identity }) => {
-      checkApiRateLimit({
+      await checkApiRateLimit({
         scope: "api:read:reconciliation-preview",
         key: `${session.authUserId}:${organization.id}`,
         limit: RECONCILIATION_PREVIEW_RATE_LIMIT,

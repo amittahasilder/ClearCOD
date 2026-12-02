@@ -15,15 +15,15 @@ ClearCOD is **NOT YET APPROVED FOR REAL PRODUCTION FINANCIAL POSTING**. While th
 - **Details:** Development branch (`dev-migration-test`) credentials for `clearcod_owner`, `clearcod_app`, and `clearcod_auth` were rotated and verified in Step 10A.0. Production (`ep-billowing-glade` or final production cluster) credentials must be independently rotated, isolated from dev credentials, and injected exclusively via a managed secret store (never `.env` files on disk).
 - **Exit Criteria:** Verified independent credential rotation on production roles, TLS `verify-full` connectivity check, and zero shared secrets between dev and prod.
 
-## Blocker 3 — Production Email Transport Provisioning
-- **Status:** Pending Infrastructure Setup
-- **Details:** Development and integration tests use local `.tmp-email-capture` email capture, which is strictly blocked in `NODE_ENV=production` (returns `503`). Without a live SMTP/Resend transport, email verification, team invitations, and password reset emails cannot be delivered in production.
-- **Exit Criteria:** Provisioned production transactional email provider with verified domain SPF/DKIM/DMARC records and successful end-to-end delivery test.
+## Blocker 3 — Production Email Provider Provisioning & Domain Verification (Resend)
+- **Status:** Code Implemented & Mock-Verified (Step 12B.1); **Live Provider Provisioning & Domain Verification PENDING**
+- **Details:** `ResendEmailTransport` (`src/server/email/resend-transport.ts`) with strict production config validation, trusted action URL checks, idempotency keys, bounded retries, HTML escaping, and acceptance-vs-delivery honesty is implemented and verified with mocked provider tests. However, `RESEND_API_KEY` and a verified custom sending domain (`EMAIL_FROM` with SPF, DKIM, DMARC) have not yet been provisioned by the project owner. Production signup and email-dependent operations remain fail-closed (`503`).
+- **Exit Criteria:** Project owner completes [`docs/RESEND_EMAIL_SETUP_GUIDE.md`](./RESEND_EMAIL_SETUP_GUIDE.md), provisions scoped `RESEND_API_KEY` in the production secret manager, verifies SPF/DKIM/DMARC, and passes live end-to-end email verification & recovery tests.
 
-## Blocker 4 — Distributed API Rate Limiting for Multi-Instance Production
-- **Status:** Architectural Gap for Horizontal Scaling
-- **Details:** Authentication rate limiting is already PostgreSQL-backed (`auth.rate_limit`), but application-level write rate limiting (`src/server/api/rate-limit.ts`) currently uses an in-memory `Map`. In serverless or multi-replica deployments, per-instance memory buckets can be bypassed by distributing requests across replicas.
-- **Exit Criteria:** Replace the in-memory store with a shared Redis / Upstash rate limiter with atomic sliding-window counters and fail-closed/alerted behavior.
+## Blocker 4 — Live Upstash Redis Provisioning for Distributed Rate Limiting
+- **Status:** Code Implemented & Mock-Verified (Step 12B.1); **Live Upstash Redis Provisioning PENDING**
+- **Details:** Distributed rate limiting (`src/server/rate-limit/` using `@upstash/redis` + `@upstash/ratelimit`) with centralized policies, privacy-preserving hashed keys, spoofed `X-Forwarded-For` resistance, explicit SDK timeout fail-closed (`503`), and production rejection of in-memory fallback is implemented and verified with local & mocked tests. However, `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` have not yet been provisioned by the project owner.
+- **Exit Criteria:** Project owner completes [`docs/UPSTASH_REDIS_SETUP_GUIDE.md`](./UPSTASH_REDIS_SETUP_GUIDE.md), provisions Upstash Redis credentials in the secret manager, and passes multi-instance live Upstash Redis verification tests.
 
 ## Blocker 5 — Production Backups (PITR), Monitoring & Incident Alerting
 - **Status:** Pending Production Ops Setup

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import path from "node:path";
 
 export type EmailMessageKind =
@@ -15,6 +16,7 @@ export interface EmailMessage {
   readonly subject: string;
   readonly text: string;
   readonly html: string;
+  readonly idempotencyKey?: string;
   readonly metadata?: {
     readonly actionUrl?: string;
     readonly expiresInSeconds?: number;
@@ -22,9 +24,20 @@ export interface EmailMessage {
 }
 
 export interface EmailSendResult {
+  /**
+   * True when the transport accepted the message for queueing/dispatch.
+   * For external providers (e.g. Resend), acceptance does NOT prove inbox delivery.
+   */
+  readonly accepted: boolean;
+  /**
+   * True ONLY for synchronous local test capture. Always false for async
+   * external providers until delivery is confirmed via provider webhooks.
+   */
   readonly delivered: boolean;
+  readonly deliveryStatus: "accepted_by_provider" | "captured_locally";
   readonly messageId: string;
   readonly transport: string;
+  readonly idempotencyKey?: string;
 }
 
 export interface EmailTransport {
@@ -42,6 +55,7 @@ export interface CapturedEmailRecord {
   readonly subject: string;
   readonly text: string;
   readonly html: string;
+  readonly idempotencyKey?: string;
   readonly actionUrl?: string;
   readonly expiresInSeconds?: number;
 }
@@ -68,17 +82,36 @@ export class EmailConfigurationError extends Error {
   }
 }
 
+export class EmailProviderError extends Error {
+  readonly statusCode = 503;
+  readonly code = "EMAIL_DELIVERY_FAILED";
+  readonly retryable: boolean;
+
+  constructor(
+    message = "Email provider could not accept the message at this time.",
+    retryable = false,
+  ) {
+    super(message);
+    this.name = "EmailProviderError";
+    this.retryable = retryable;
+  }
+}
+
 export interface ResolvedEmailTransportPolicy {
   readonly configured: boolean;
   readonly mode: EmailTransportMode;
   readonly from: string;
   readonly captureFilePath?: string;
+  readonly resendApiKey?: string;
+  readonly providerTimeoutMs?: number;
+  readonly trustedOrigin?: string;
   readonly unavailableReason?: string;
 }
 
 export const DEFAULT_EMAIL_FROM = "ClearCOD Security <no-reply@clearcod.local>";
 export const DEFAULT_EMAIL_VERIFICATION_EXPIRES_IN = 1800; // 30 minutes
 export const DEFAULT_PASSWORD_RESET_EXPIRES_IN = 1800; // 30 minutes
+export const DEFAULT_EMAIL_PROVIDER_TIMEOUT_MS = 5_000;
 export const DEFAULT_CAPTURE_DIR_NAME = ".tmp-email-capture";
 export const DEFAULT_CAPTURE_FILE_NAME = "outbox.jsonl";
 
@@ -86,6 +119,19 @@ const EMAIL_REQUIRING_AUTH_SUFFIXES = [
   "/sign-up/email",
   "/send-verification-email",
   "/request-password-reset",
+] as const;
+
+const SIMPLE_EMAIL_ADDR_PATTERN = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
+const NAMED_EMAIL_FROM_PATTERN = /^[^<>@]{1,80}\s*<([^\s@<>]+@[^\s@<>]+\.[^\s@<>]+)>$/;
+
+const FORBIDDEN_PRODUCTION_SENDER_DOMAINS = [
+  ".local",
+  ".localhost",
+  ".example",
+  "example.com",
+  "example.org",
+  "example.net",
+  "resend.dev",
 ] as const;
 
 export function isLoopbackUrl(rawUrl: string | undefined): boolean {
@@ -103,6 +149,103 @@ export function isLoopbackUrl(rawUrl: string | undefined): boolean {
   } catch {
     return false;
   }
+}
+
+export function extractSenderEmailAddress(fromHeader: string): string | null {
+  const trimmed = fromHeader.trim();
+  if (SIMPLE_EMAIL_ADDR_PATTERN.test(trimmed)) {
+    return trimmed.toLowerCase();
+  }
+  const namedMatch = NAMED_EMAIL_FROM_PATTERN.exec(trimmed);
+  if (namedMatch?.[1]) {
+    return namedMatch[1].toLowerCase();
+  }
+  return null;
+}
+
+export function isAllowedProductionSender(fromHeader: string): boolean {
+  const email = extractSenderEmailAddress(fromHeader);
+  if (!email) return false;
+  const domain = email.split("@")[1] ?? "";
+  if (!domain) return false;
+  for (const forbidden of FORBIDDEN_PRODUCTION_SENDER_DOMAINS) {
+    if (forbidden.startsWith(".")) {
+      if (domain.endsWith(forbidden)) return false;
+    } else if (domain === forbidden || domain.endsWith(`.${forbidden}`)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function parseBoundedProviderTimeoutMs(raw: string | undefined): number {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) return DEFAULT_EMAIL_PROVIDER_TIMEOUT_MS;
+  const parsed = Number.parseInt(trimmed, 10);
+  if (!Number.isFinite(parsed)) return DEFAULT_EMAIL_PROVIDER_TIMEOUT_MS;
+  return Math.min(15_000, Math.max(1_000, parsed));
+}
+
+/**
+ * Generates a deterministic, privacy-preserving idempotency key for outbound
+ * email operations so duplicate sends / safe retries do not produce duplicate emails.
+ * Never embeds raw recipient emails, tokens, or URLs.
+ */
+export function buildEmailIdempotencyKey(params: {
+  readonly kind: EmailMessageKind;
+  readonly recipientEmail: string;
+  readonly operationKey: string;
+}): string {
+  const normalizedRecipient = params.recipientEmail.trim().toLowerCase();
+  const normalizedOp = params.operationKey.trim();
+  const digest = createHash("sha256")
+    .update(`clearcod:email:v1:${params.kind}:${normalizedRecipient}:${normalizedOp}`)
+    .digest("hex")
+    .slice(0, 32);
+  return `clearcod-${params.kind}-${digest}`;
+}
+
+/**
+ * Validates that outbound action links (verification, reset, invitation) point
+ * strictly to the configured trusted application origin (and HTTPS in production).
+ */
+export function assertTrustedActionUrl(
+  actionUrl: string,
+  env: EmailEnvSource = process.env,
+): string {
+  const rawBase = (env.BETTER_AUTH_URL ?? "").trim();
+  if (!rawBase) {
+    throw new EmailConfigurationError(
+      "BETTER_AUTH_URL must be configured to generate trusted email action links.",
+    );
+  }
+  let baseUrl: URL;
+  let targetUrl: URL;
+  try {
+    baseUrl = new URL(rawBase);
+    targetUrl = new URL(actionUrl);
+  } catch {
+    throw new EmailConfigurationError(
+      "Email action URL or BETTER_AUTH_URL is invalid.",
+    );
+  }
+
+  const isProduction = (env.NODE_ENV ?? "").trim().toLowerCase() === "production";
+  if (isProduction) {
+    if (baseUrl.protocol !== "https:" || isLoopbackUrl(baseUrl.origin)) {
+      throw new EmailConfigurationError(
+        "Production email links require a non-loopback HTTPS BETTER_AUTH_URL.",
+      );
+    }
+  }
+
+  if (targetUrl.origin !== baseUrl.origin) {
+    throw new EmailConfigurationError(
+      "Outbound email action link origin does not match trusted BETTER_AUTH_URL.",
+    );
+  }
+
+  return targetUrl.toString();
 }
 
 export function resolveSafeCaptureFilePath(
@@ -136,6 +279,7 @@ export function resolveEmailTransportPolicy(
 ): ResolvedEmailTransportPolicy {
   const rawMode = (env.EMAIL_TRANSPORT ?? "none").trim().toLowerCase();
   const from = (env.EMAIL_FROM ?? "").trim() || DEFAULT_EMAIL_FROM;
+  const isProduction = (env.NODE_ENV ?? "").trim().toLowerCase() === "production";
 
   if (!rawMode || rawMode === "none") {
     return {
@@ -148,7 +292,6 @@ export function resolveEmailTransportPolicy(
   }
 
   if (rawMode === "test-capture") {
-    const isProduction = (env.NODE_ENV ?? "").trim().toLowerCase() === "production";
     const explicitlyAuthorized =
       (env.CLEARCOD_ALLOW_TEST_EMAIL_TRANSPORT ?? "").trim().toLowerCase() ===
       "true";
@@ -183,12 +326,64 @@ export function resolveEmailTransportPolicy(
     };
   }
 
-  if (rawMode === "resend" || rawMode === "ses" || rawMode === "smtp") {
+  if (rawMode === "resend") {
+    const apiKey = (env.RESEND_API_KEY ?? "").trim();
+    if (!apiKey || !apiKey.startsWith("re_") || apiKey.length < 20) {
+      throw new EmailConfigurationError(
+        "EMAIL_TRANSPORT=resend requires a valid server-side RESEND_API_KEY.",
+      );
+    }
+
+    const senderEmail = extractSenderEmailAddress(from);
+    if (!senderEmail) {
+      throw new EmailConfigurationError(
+        "EMAIL_TRANSPORT=resend requires a valid EMAIL_FROM sender address.",
+      );
+    }
+
+    if (isProduction && !isAllowedProductionSender(from)) {
+      throw new EmailConfigurationError(
+        "Production EMAIL_FROM must use a verified custom domain (local/example/resend.dev senders are forbidden).",
+      );
+    }
+
+    const rawBaseUrl = (env.BETTER_AUTH_URL ?? "").trim();
+    let parsedBaseUrl: URL;
+    try {
+      parsedBaseUrl = new URL(rawBaseUrl);
+    } catch {
+      throw new EmailConfigurationError(
+        "EMAIL_TRANSPORT=resend requires a valid BETTER_AUTH_URL.",
+      );
+    }
+
+    if (
+      isProduction &&
+      (parsedBaseUrl.protocol !== "https:" || isLoopbackUrl(parsedBaseUrl.origin))
+    ) {
+      throw new EmailConfigurationError(
+        "Production EMAIL_TRANSPORT=resend requires a non-loopback HTTPS BETTER_AUTH_URL.",
+      );
+    }
+
+    return {
+      configured: true,
+      mode: "resend",
+      from,
+      resendApiKey: apiKey,
+      providerTimeoutMs: parseBoundedProviderTimeoutMs(
+        env.EMAIL_PROVIDER_TIMEOUT_MS,
+      ),
+      trustedOrigin: parsedBaseUrl.origin,
+    };
+  }
+
+  if (rawMode === "ses" || rawMode === "smtp") {
     return {
       configured: false,
       mode: rawMode,
       from,
-      unavailableReason: `Email transport "${rawMode}" is not provisioned in this milestone. Configure provider credentials and adapter before enabling in production.`,
+      unavailableReason: `Email transport "${rawMode}" is not provisioned in this milestone. Use "resend" for production or "test-capture" in isolated local dev/test.`,
     };
   }
 

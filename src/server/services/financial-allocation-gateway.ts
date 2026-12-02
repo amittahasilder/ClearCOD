@@ -1,5 +1,9 @@
 import "server-only";
 
+import {
+  buildAuthenticatedRateLimitKey,
+  enforceRateLimitPolicy,
+} from "@/server/api/rate-limit";
 import { getAppDbPool } from "@/server/db/app-db";
 import { resolveServerSyntheticImportPolicy } from "@/server/services/import-preview-policy";
 import { resolveServerLegacyAllocationReleasePolicy } from "@/server/services/production-release-policy";
@@ -85,6 +89,15 @@ export async function executeAuthenticatedReceiptAllocation(
     }
     throw error;
   }
+
+  await enforceRateLimitPolicy({
+    policyId: "financial:allocation-write",
+    key: buildAuthenticatedRateLimitKey({
+      organizationId: ctx.organization.id,
+      actorUserId: ctx.identity.domainUserId,
+      resourceId: payload.receiptId,
+    }),
+  });
 
   const pool = getAppDbPool();
 

@@ -233,7 +233,7 @@ export async function commitCsvImport(
     requestHeaders,
     { requiredPermission: "imports:commit" },
     async ({ client, organization, session, identity }) => {
-      checkApiRateLimit({
+      await checkApiRateLimit({
         scope: "api:write:import-commit",
         key: `${session.authUserId}:${organization.id}`,
         limit: IMPORT_COMMIT_RATE_LIMIT,

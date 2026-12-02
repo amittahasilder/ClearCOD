@@ -1053,7 +1053,7 @@ export async function generateCsvImportPreview(
     requestHeaders,
     { requiredPermission: "imports:preview" },
     async ({ client, organization, session, identity }) => {
-      checkApiRateLimit({
+      await checkApiRateLimit({
         scope: "api:write:import-preview",
         key: `${session.authUserId}:${organization.id}`,
         limit: IMPORT_PREVIEW_RATE_LIMIT,

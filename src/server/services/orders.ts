@@ -280,7 +280,7 @@ export async function listOrdersWithSummary(
     requestHeaders,
     { requiredPermission: "orders:read" },
     async ({ client, organization, session }) => {
-      checkApiRateLimit({
+      await checkApiRateLimit({
         scope: "api:read:orders",
         key: `${session.authUserId}:${organization.id}`,
         limit: ORDER_READ_LIMIT,
@@ -451,7 +451,7 @@ export async function getOrderDetailById(
     requestHeaders,
     { requiredPermission: "orders:read" },
     async ({ client, organization, membership, session }) => {
-      checkApiRateLimit({
+      await checkApiRateLimit({
         scope: "api:read:order-detail",
         key: `${session.authUserId}:${organization.id}`,
         limit: ORDER_READ_LIMIT,
@@ -576,7 +576,7 @@ export async function createOrderForOrganization(
 ): Promise<CreatedOrderResult> {
   const ctx = await requireOrganizationPermission(requestHeaders, "orders:write");
 
-  checkApiRateLimit({
+  await checkApiRateLimit({
     scope: "api:write:orders-create",
     key: `${ctx.session.authUserId}:${ctx.organization.id}`,
     limit: ORDER_WRITE_LIMIT,
@@ -700,7 +700,7 @@ export async function updateOrderForOrganization(
 
   const ctx = await requireOrganizationPermission(requestHeaders, "orders:write");
 
-  checkApiRateLimit({
+  await checkApiRateLimit({
     scope: "api:write:orders-update",
     key: `${ctx.session.authUserId}:${ctx.organization.id}`,
     limit: ORDER_WRITE_LIMIT,
@@ -836,7 +836,7 @@ export async function cancelOrderForOrganization(
 
   const ctx = await requireOrganizationPermission(requestHeaders, "orders:write");
 
-  checkApiRateLimit({
+  await checkApiRateLimit({
     scope: "api:write:orders-cancel",
     key: `${ctx.session.authUserId}:${ctx.organization.id}`,
     limit: ORDER_WRITE_LIMIT,

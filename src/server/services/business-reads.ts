@@ -482,7 +482,7 @@ export async function getDashboardSummary(
     requestHeaders,
     { requiredPermission: "workspace:read" },
     async ({ client, organization, membership, session }) => {
-      checkApiRateLimit({
+      await checkApiRateLimit({
         scope: "api:read:dashboard-summary",
         key: `${session.authUserId}:${organization.id}`,
         limit: READ_RATE_LIMIT,
@@ -534,7 +534,7 @@ export async function listOrders(
     requestHeaders,
     { requiredPermission: "orders:read" },
     async ({ client, organization, session }) => {
-      checkApiRateLimit({
+      await checkApiRateLimit({
         scope: "api:read:orders",
         key: `${session.authUserId}:${organization.id}`,
         limit: READ_RATE_LIMIT,
@@ -655,7 +655,7 @@ export async function listShipments(
     requestHeaders,
     { requiredPermission: "shipments:read" },
     async ({ client, organization, session }) => {
-      checkApiRateLimit({
+      await checkApiRateLimit({
         scope: "api:read:shipments",
         key: `${session.authUserId}:${organization.id}`,
         limit: READ_RATE_LIMIT,
@@ -837,7 +837,7 @@ export async function listSettlements(
     requestHeaders,
     { requiredPermission: "settlements:read" },
     async ({ client, organization, session }) => {
-      checkApiRateLimit({
+      await checkApiRateLimit({
         scope: "api:read:settlements",
         key: `${session.authUserId}:${organization.id}`,
         limit: READ_RATE_LIMIT,
@@ -1101,7 +1101,7 @@ export async function listReceipts(
     requestHeaders,
     { requiredPermission: "receipts:read" },
     async ({ client, organization, session }) => {
-      checkApiRateLimit({
+      await checkApiRateLimit({
         scope: "api:read:receipts",
         key: `${session.authUserId}:${organization.id}`,
         limit: READ_RATE_LIMIT,
@@ -1314,7 +1314,7 @@ export async function listReceiptAllocations(
     requestHeaders,
     { requiredPermission: "receipts:read" },
     async ({ client, organization, session }) => {
-      checkApiRateLimit({
+      await checkApiRateLimit({
         scope: "api:read:receipt-allocations",
         key: `${session.authUserId}:${organization.id}`,
         limit: READ_RATE_LIMIT,

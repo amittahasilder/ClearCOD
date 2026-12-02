@@ -501,7 +501,7 @@ export async function createSyntheticReceipt(
     requestHeaders,
     { requiredPermission: "receipts:write" },
     async ({ client, organization, session }) => {
-      checkApiRateLimit({
+      await checkApiRateLimit({
         scope: "api:write:receipts",
         key: `${session.authUserId}:${organization.id}`,
         limit: CREATE_RATE_LIMIT,
@@ -600,7 +600,7 @@ export async function getReceiptDetail(
     requestHeaders,
     { requiredPermission: "receipts:read" },
     async ({ client, organization, session }) => {
-      checkApiRateLimit({
+      await checkApiRateLimit({
         scope: "api:read:receipt-detail",
         key: `${session.authUserId}:${organization.id}`,
         limit: DETAIL_RATE_LIMIT,

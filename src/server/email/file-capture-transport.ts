@@ -35,6 +35,7 @@ export class IsolatedFileCaptureTransport implements EmailTransport {
       subject: message.subject,
       text: message.text,
       html: message.html,
+      idempotencyKey: message.idempotencyKey,
       actionUrl: message.metadata?.actionUrl,
       expiresInSeconds: message.metadata?.expiresInSeconds,
     };
@@ -47,9 +48,12 @@ export class IsolatedFileCaptureTransport implements EmailTransport {
     });
 
     return {
+      accepted: true,
       delivered: true,
+      deliveryStatus: "captured_locally",
       messageId: id,
       transport: this.name,
+      idempotencyKey: message.idempotencyKey,
     };
   }
 }

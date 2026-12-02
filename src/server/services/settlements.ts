@@ -463,7 +463,7 @@ export async function createSyntheticSettlementFromSnapshot(
     requestHeaders,
     { requiredPermission: "settlements:write" },
     async ({ client, organization, session }) => {
-      checkApiRateLimit({
+      await checkApiRateLimit({
         scope: "api:write:settlements",
         key: `${session.authUserId}:${organization.id}`,
         limit: CREATE_RATE_LIMIT,
@@ -562,7 +562,7 @@ export async function getSettlementBatchDetail(
     requestHeaders,
     { requiredPermission: "settlements:read" },
     async ({ client, organization, session }) => {
-      checkApiRateLimit({
+      await checkApiRateLimit({
         scope: "api:read:settlement-detail",
         key: `${session.authUserId}:${organization.id}`,
         limit: DETAIL_RATE_LIMIT,

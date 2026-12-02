@@ -6,9 +6,17 @@ import {
   validateEmailAddress,
   validatePasswordStrength,
 } from "@/lib/auth/validation";
+import {
+  ApiRateLimitError,
+  enforceRateLimitPolicy,
+  RateLimitServiceUnavailableError,
+  resolveUntrustedEdgeRateLimitKey,
+  type RateLimitPolicyId,
+} from "@/server/api/rate-limit";
 import { getAuth } from "@/server/auth/auth";
 import {
   EmailConfigurationError,
+  EmailProviderError,
   EmailServiceUnavailableError,
   preflightEmailDelivery,
 } from "@/server/email/service";
@@ -35,7 +43,8 @@ function withPrivateNoStore(response: Response): Response {
 function handleEmailError(error: unknown): Response | null {
   if (
     error instanceof EmailServiceUnavailableError ||
-    error instanceof EmailConfigurationError
+    error instanceof EmailConfigurationError ||
+    error instanceof EmailProviderError
   ) {
     return withPrivateNoStore(
       NextResponse.json(
@@ -47,6 +56,48 @@ function handleEmailError(error: unknown): Response | null {
       ),
     );
   }
+  return null;
+}
+
+function handleRateLimitError(error: unknown): Response | null {
+  if (error instanceof ApiRateLimitError) {
+    return withPrivateNoStore(
+      NextResponse.json(
+        {
+          code: error.code,
+          message: error.message,
+        },
+        {
+          status: 429,
+          headers: { "Retry-After": String(error.retryAfterSeconds) },
+        },
+      ),
+    );
+  }
+  if (error instanceof RateLimitServiceUnavailableError) {
+    return withPrivateNoStore(
+      NextResponse.json(
+        {
+          code: error.code,
+          message: error.message,
+        },
+        { status: 503 },
+      ),
+    );
+  }
+  return null;
+}
+
+function resolveAuthPostRateLimitPolicy(
+  pathname: string,
+): RateLimitPolicyId | null {
+  if (pathname.endsWith("/sign-in/email")) return "auth:sign-in";
+  if (pathname.endsWith("/sign-up/email")) return "auth:sign-up";
+  if (pathname.endsWith("/send-verification-email")) return "auth:verify-resend";
+  if (pathname.endsWith("/request-password-reset")) {
+    return "auth:password-reset-request";
+  }
+  if (pathname.endsWith("/reset-password")) return "auth:password-reset-confirm";
   return null;
 }
 
@@ -87,6 +138,36 @@ export async function POST(request: Request): Promise<Response> {
 
 async function handleAuthPost(request: Request): Promise<Response> {
   const url = new URL(request.url);
+
+  // Distributed rate limit layer (complements Better Auth's DB-backed rate limiter).
+  // Never trusts arbitrary client-supplied X-Forwarded-For headers.
+  const authRatePolicy = resolveAuthPostRateLimitPolicy(url.pathname);
+  if (authRatePolicy) {
+    try {
+      const edgeKey = resolveUntrustedEdgeRateLimitKey(
+        request.headers,
+        authRatePolicy,
+      );
+      let emailScope = "";
+      try {
+        const cloned = request.clone();
+        const body = (await cloned.json()) as { email?: unknown };
+        if (typeof body?.email === "string" && body.email.trim()) {
+          emailScope = `:${body.email.trim().toLowerCase()}`;
+        }
+      } catch {
+        // Non-JSON or empty payload still falls back to edge-scoped bucket
+      }
+      await enforceRateLimitPolicy({
+        policyId: authRatePolicy,
+        key: `${edgeKey}${emailScope}`,
+      });
+    } catch (error) {
+      const rateLimited = handleRateLimitError(error);
+      if (rateLimited) return rateLimited;
+      throw error;
+    }
+  }
 
   // Fail closed with honest 503 if an email-sending endpoint is called without
   // an operational email transport configured.
