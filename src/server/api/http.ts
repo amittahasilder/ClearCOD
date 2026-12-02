@@ -115,6 +115,7 @@ function mapReceiptAllocationStatus(error: ReceiptAllocationError): number {
     case "TENANT_CONTEXT_INVALID":
     case "SYNTHETIC_IMPORT_DISABLED":
     case "SYNTHETIC_WORKSPACE_NOT_ALLOWED":
+    case "LEGACY_ALLOCATION_DISABLED_IN_PRODUCTION":
       return 403;
     case "RECEIPT_NOT_FOUND":
     case "BATCH_NOT_FOUND":

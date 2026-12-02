@@ -2,6 +2,7 @@ import "server-only";
 
 import { getAppDbPool } from "@/server/db/app-db";
 import { resolveServerSyntheticImportPolicy } from "@/server/services/import-preview-policy";
+import { resolveServerLegacyAllocationReleasePolicy } from "@/server/services/production-release-policy";
 import {
   OrganizationServiceError,
   requireOrganizationPermission,
@@ -151,6 +152,16 @@ export async function executeAuthenticatedReceiptAllocation(
       throw err;
     } finally {
       inspectClient.release();
+    }
+  }
+
+  if (targetGateway === "LEGACY") {
+    const legacyPolicy = resolveServerLegacyAllocationReleasePolicy();
+    if (!legacyPolicy.allowed) {
+      throw new ReceiptAllocationError(
+        legacyPolicy.code,
+        legacyPolicy.message,
+      );
     }
   }
 

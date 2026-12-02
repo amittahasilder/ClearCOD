@@ -18,17 +18,33 @@ function getTrustedAuthOrigin(): string {
   return raw ? new URL(raw).origin : "";
 }
 
+function withPrivateNoStore(response: Response): Response {
+  const headers = new Headers(response.headers);
+  headers.set("Cache-Control", "private, no-store");
+  headers.set("Pragma", "no-cache");
+  if (!headers.has("Vary")) {
+    headers.set("Vary", "Cookie");
+  }
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
 function handleEmailError(error: unknown): Response | null {
   if (
     error instanceof EmailServiceUnavailableError ||
     error instanceof EmailConfigurationError
   ) {
-    return NextResponse.json(
-      {
-        code: error.code,
-        message: error.message,
-      },
-      { status: error.statusCode },
+    return withPrivateNoStore(
+      NextResponse.json(
+        {
+          code: error.code,
+          message: error.message,
+        },
+        { status: error.statusCode },
+      ),
     );
   }
   return null;
@@ -44,18 +60,20 @@ export async function GET(request: Request): Promise<Response> {
     trustedOrigin &&
     !isSafeAuthCallbackDestination(callbackURL, trustedOrigin)
   ) {
-    return NextResponse.json(
-      {
-        code: "INVALID_CALLBACK_URL",
-        message: "Untrusted callback destination.",
-      },
-      { status: 403 },
+    return withPrivateNoStore(
+      NextResponse.json(
+        {
+          code: "INVALID_CALLBACK_URL",
+          message: "Untrusted callback destination.",
+        },
+        { status: 403 },
+      ),
     );
   }
 
   try {
     const handler = toNextJsHandler(getAuth());
-    return await handler.GET(request);
+    return withPrivateNoStore(await handler.GET(request));
   } catch (error) {
     const handled = handleEmailError(error);
     if (handled) return handled;
@@ -64,6 +82,10 @@ export async function GET(request: Request): Promise<Response> {
 }
 
 export async function POST(request: Request): Promise<Response> {
+  return withPrivateNoStore(await handleAuthPost(request));
+}
+
+async function handleAuthPost(request: Request): Promise<Response> {
   const url = new URL(request.url);
 
   // Fail closed with honest 503 if an email-sending endpoint is called without
