@@ -9,6 +9,7 @@ import {
   RATE_LIMIT_POLICIES,
   type RateLimitPolicyId,
 } from "./policies.ts";
+import { recordDependencyFailure } from "../observability/metrics.ts";
 
 export class ApiRateLimitError extends Error {
   readonly statusCode = 429;
@@ -331,6 +332,7 @@ export class UpstashRateLimitStore implements RateLimitStore {
       // CRITICAL: @upstash/ratelimit fails OPEN on SDK timeout by returning
       // { success: true, reason: "timeout" }. We MUST fail CLOSED here.
       if (result.reason === "timeout") {
+        recordDependencyFailure("redis", "UPSTASH_SDK_TIMEOUT");
         throw new RateLimitServiceUnavailableError(
           "Distributed rate limiter timed out. Protected operation rejected.",
         );
@@ -356,6 +358,7 @@ export class UpstashRateLimitStore implements RateLimitStore {
       if (err instanceof RateLimitServiceUnavailableError) {
         throw err;
       }
+      recordDependencyFailure("redis", "UPSTASH_NETWORK_OR_TIMEOUT_ERROR");
       // Sanitize all Redis/network errors — never leak URLs, tokens, or stack details.
       throw new RateLimitServiceUnavailableError(
         "Distributed rate limiting backend is unavailable. Protected operation rejected.",

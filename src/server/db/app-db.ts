@@ -2,6 +2,9 @@ import "server-only";
 
 import { Pool } from "pg";
 
+import { logStructuredEvent } from "@/server/observability/logger";
+import { recordDependencyFailure } from "@/server/observability/metrics";
+
 const DISALLOWED_SSL_MODES = new Set(["disable", "allow", "prefer"]);
 const FORBIDDEN_PROD_PREFIX = "ep-billowing-glade";
 
@@ -54,13 +57,33 @@ function buildVerifiedAppConnectionString(): string {
  */
 export function getAppDbPool(): Pool {
   if (!globalForAppDb.__clearcodAppPool) {
-    globalForAppDb.__clearcodAppPool = new Pool({
+    const pool = new Pool({
       connectionString: buildVerifiedAppConnectionString(),
       max: 5,
       connectionTimeoutMillis: 15_000,
       idleTimeoutMillis: 30_000,
+      query_timeout: 15_000,
+      statement_timeout: 15_000,
     });
+    pool.on("error", () => {
+      recordDependencyFailure("database", "PG_POOL_IDLE_CLIENT_ERROR");
+      logStructuredEvent({
+        severity: "error",
+        event: "db_pool_error",
+        dependency: "database",
+        dependencyAvailable: false,
+        errorCategory: "PG_POOL_IDLE_CLIENT_ERROR",
+      });
+    });
+    globalForAppDb.__clearcodAppPool = pool;
   }
 
   return globalForAppDb.__clearcodAppPool;
+}
+
+export async function closeAppDbPool(): Promise<void> {
+  const pool = globalForAppDb.__clearcodAppPool;
+  if (!pool) return;
+  globalForAppDb.__clearcodAppPool = undefined;
+  await pool.end().catch(() => {});
 }

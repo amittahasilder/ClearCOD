@@ -38,6 +38,7 @@ This checklist MUST be verified and signed off before any production deployment.
 - [ ] **Real Courier Validation:** Complete formal validation of real Bangladesh courier CSV/API statement formats and contractual fee rules before enabling real production financial posting.
 
 ## 5. Operations, Backups & Observability
-- [ ] **Automated Backups & PITR Restore Drill:** Verify Neon Point-in-Time Recovery (PITR) and document RPO/RTO restore test.
-- [ ] **Monitoring & Alerting:** Configure structured log aggregation, 5xx/401/403 anomaly alerts, and DB connection pool saturation alarms.
+- [x] Lightweight health probes (`GET /api/health/live`, `GET /api/health/ready`), sanitized structured diagnostic logging, low-cardinality metrics hooks, and bounded PostgreSQL pool timeouts (`15s`) implemented and verified (Step 12C.1).
+- [ ] **Automated Backups & PITR Restore Drill (PENDING):** Verify Neon Point-in-Time Recovery (PITR) and document RPO/RTO restore test.
+- [ ] **Hosted Monitoring & External Alerting (PENDING):** Connect structured logs and alert hooks to a hosted production sink with 5xx/429/503/dependency-failure alerts.
 - [ ] **CI Dependency & Secret Scanning:** Enable automated `npm audit`, secret scanning, and `test:security-hardening` in CI/CD before production release.

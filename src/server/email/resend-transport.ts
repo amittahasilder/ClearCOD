@@ -7,6 +7,7 @@ import {
   type EmailSendResult,
   type EmailTransport,
 } from "./transport-policy.ts";
+import { recordDependencyFailure } from "../observability/metrics.ts";
 
 export interface ResendSendPayload {
   readonly from: string;
@@ -173,6 +174,10 @@ export class ResendEmailTransport implements EmailTransport {
             await sleep(this.#retryBaseDelayMs * attempt);
             continue;
           }
+          recordDependencyFailure(
+            "email_provider",
+            retryable ? "RESEND_TRANSIENT_ERROR" : "RESEND_REJECTED",
+          );
           throw lastError;
         }
 

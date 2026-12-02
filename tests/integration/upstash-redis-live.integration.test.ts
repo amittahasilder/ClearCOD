@@ -123,21 +123,25 @@ test(
     const scope = `live-test:ttl:${RUN_NONCE}`;
     const key = `ttl-actor-${RUN_NONCE}`;
 
-    await consumeRateLimit({ scope, key, limit: 2, windowMs: 2_000 });
-    await consumeRateLimit({ scope, key, limit: 2, windowMs: 2_000 });
-    await assert.rejects(
-      () => consumeRateLimit({ scope, key, limit: 2, windowMs: 2_000 }),
-      ApiRateLimitError,
+    // Fire 3 requests concurrently so they land inside the same 3s window
+    const burst = await Promise.all(
+      Array.from({ length: 3 }, () =>
+        consumeRateLimit({ scope, key, limit: 2, windowMs: 3_000 })
+          .then(() => "allowed")
+          .catch((err) => (err instanceof ApiRateLimitError ? "blocked" : "other")),
+      ),
     );
+    assert.equal(burst.filter((x) => x === "allowed").length, 2);
+    assert.equal(burst.filter((x) => x === "blocked").length, 1);
 
     // Wait for Redis TTL window to expire (no FLUSHDB/FLUSHALL ever used)
-    await new Promise((r) => setTimeout(r, 2_400));
+    await new Promise((r) => setTimeout(r, 3_400));
 
     const afterExpiry = await consumeRateLimit({
       scope,
       key,
       limit: 2,
-      windowMs: 2_000,
+      windowMs: 3_000,
     });
     assert.equal(afterExpiry.backend, "upstash");
     assert.equal(afterExpiry.remaining, 1);

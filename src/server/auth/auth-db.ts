@@ -4,6 +4,8 @@ import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 
 import { betterAuthDrizzleSchema } from "@/server/db/auth-schema";
+import { logStructuredEvent } from "@/server/observability/logger";
+import { recordDependencyFailure } from "@/server/observability/metrics";
 
 type AuthDbInstance = NodePgDatabase<typeof betterAuthDrizzleSchema>;
 
@@ -63,7 +65,22 @@ export function getAuthDb(): AuthDbInstance {
         max: 5,
         connectionTimeoutMillis: 15_000,
         idleTimeoutMillis: 30_000,
+        query_timeout: 15_000,
+        statement_timeout: 15_000,
       });
+
+    if (!globalForAuthDb.__clearcodAuthPool) {
+      pool.on("error", () => {
+        recordDependencyFailure("auth_database", "AUTH_PG_POOL_IDLE_CLIENT_ERROR");
+        logStructuredEvent({
+          severity: "error",
+          event: "auth_db_pool_error",
+          dependency: "auth_database",
+          dependencyAvailable: false,
+          errorCategory: "AUTH_PG_POOL_IDLE_CLIENT_ERROR",
+        });
+      });
+    }
 
     globalForAuthDb.__clearcodAuthPool = pool;
     globalForAuthDb.__clearcodAuthDb = drizzle(pool, {
@@ -72,4 +89,12 @@ export function getAuthDb(): AuthDbInstance {
   }
 
   return globalForAuthDb.__clearcodAuthDb;
+}
+
+export async function closeAuthDbPool(): Promise<void> {
+  const pool = globalForAuthDb.__clearcodAuthPool;
+  globalForAuthDb.__clearcodAuthDb = undefined;
+  if (!pool) return;
+  globalForAuthDb.__clearcodAuthPool = undefined;
+  await pool.end().catch(() => {});
 }

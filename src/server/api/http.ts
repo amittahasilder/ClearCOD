@@ -23,6 +23,10 @@ import {
   EmailServiceUnavailableError,
 } from "@/server/email/service";
 import { ApiValidationError } from "@/server/api/validation";
+import {
+  recordApiResponseMetric,
+  recordFinancialGatewayError,
+} from "@/server/observability/metrics";
 
 const SAFE_REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{8,64}$/;
 
@@ -83,6 +87,13 @@ export function apiError(options: {
         code: options.code,
         message: options.message,
       };
+
+  if (options.status === 429 || options.status === 503 || options.status >= 500) {
+    recordApiResponseMetric({
+      route: "/api/error",
+      status: options.status,
+    });
+  }
 
   return NextResponse.json(
     {
@@ -212,6 +223,7 @@ export function mapApiException(
   }
 
   if (error instanceof ReceiptAllocationError) {
+    recordFinancialGatewayError(error.code);
     return apiError({
       code: error.code,
       message: error.message,
