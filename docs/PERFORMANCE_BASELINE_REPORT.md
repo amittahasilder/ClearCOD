@@ -31,6 +31,22 @@
 | `GET /api/orders` (401 guard) | 15 / 3 | 32.96 ms / 36.29 ms / 89.57 req/s | 31.73 ms / 33.77 ms / 96.13 req/s | Baseline (fast fail-closed) | 0% |
 | `GET /api/reports/overview` (401 guard) | 15 / 3 | 40.56 ms / 51.02 ms / 72.35 req/s | 31.58 ms / 57.21 ms / 83.42 req/s | Baseline (fast fail-closed) | 0% |
 
+### Authenticated Financial & Dashboard API Benchmark (`npm.cmd run perf:benchmark:auth` — Real HTTP `200 OK`)
+Measured using an ephemeral synthetic verified user + workspace (`concurrency = 2`, `samples = 8` per endpoint, full cleanup afterward, **0 non-200 responses**). Each call includes live Better Auth DB session check + RBAC check + live Upstash Redis rate-limit check + RLS-enforced PostgreSQL query from local Windows to Singapore (`ap-southeast-1`):
+
+| Authenticated Endpoint (`200 OK`) | Samples / Conc. | Median | P95 / P99 | Throughput | Non-200 Count |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `GET /api/dashboard/summary` | 8 / 2 | 982.34 ms | 1683.14 ms | 1.71 req/s | 0 |
+| `GET /api/orders?page=1&pageSize=25` | 8 / 2 | 768.07 ms | 801.55 ms | 2.57 req/s | 0 |
+| `GET /api/shipments?page=1&pageSize=25` | 8 / 2 | 767.68 ms | 785.97 ms | 2.58 req/s | 0 |
+| `GET /api/settlements?page=1&pageSize=25` | 8 / 2 | 709.64 ms | 730.18 ms | 2.81 req/s | 0 |
+| `GET /api/receipts?page=1&pageSize=25` | 8 / 2 | 727.27 ms | 748.03 ms | 2.74 req/s | 0 |
+| `GET /api/reports/overview` | 8 / 2 | 985.99 ms | 1012.44 ms | 2.02 req/s | 0 |
+| `GET /api/reports/settlements` | 8 / 2 | 718.19 ms | 776.05 ms | 2.69 req/s | 0 |
+| `GET /api/reports/outstanding` | 8 / 2 | 714.16 ms | 740.39 ms | 2.75 req/s | 0 |
+
+*Note:* The ~700–985 ms local median is dominated by cross-region TLS round-trips from a local workstation to Neon & Upstash in Singapore (whereas warm SQL execution inside PostgreSQL is `0.03–0.05 ms`). Co-locating production app compute in `ap-southeast-1` eliminates cross-region RTT.
+
 ---
 
 ## 3. PostgreSQL Query Plan & Index Baseline (Isolated Dev Branch)

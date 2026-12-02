@@ -34,6 +34,8 @@
     "test:resend:live": "node --test tests/integration/resend-dev-live.integration.test.ts",
     "test:reliability": "node --test tests/integration/reliability.integration.test.ts",
     "perf:benchmark": "node scripts/perf-benchmark-dev.ts",
+    "perf:benchmark:auth": "node scripts/perf-benchmark-auth-dev.ts",
+    "dr:verify": "node scripts/dr-verify-recovery.ts",
     "test:csv": "node --test tests/csv-import-parser.test.ts",
     "db:check": "node scripts/db-check.ts",
     "db:verify-role": "node scripts/db-verify-app-role.ts"
