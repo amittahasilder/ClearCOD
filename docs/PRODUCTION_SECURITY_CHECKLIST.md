@@ -23,8 +23,8 @@ This checklist MUST be verified and signed off before any production deployment.
 - [x] Public self-signup disabled outside local dev (`disableSignUp: !isLocalDevOnly`).
 - [x] DB-backed Better Auth rate limiting active (`auth.rate_limit`).
 - [x] Deny-by-default multi-tenant RBAC verified in both application services and PostgreSQL `SECURITY DEFINER` gateways.
-- [x] Resend email transport implemented (`src/server/email/resend-transport.ts`) with strict production validation, idempotency keys, bounded retries, HTML escaping, and acceptance-vs-delivery honesty.
-- [ ] **Production Email Provider Provisioning (PENDING):** Provision scoped `RESEND_API_KEY`, verified custom `EMAIL_FROM` domain with SPF/DKIM/DMARC, and run live delivery verification (`docs/RESEND_EMAIL_SETUP_GUIDE.md`).
+- [x] Resend email transport implemented (`src/server/email/resend-transport.ts`) and dev-verified live against Resend API (`onboarding@resend.dev` -> `delivered@resend.dev`) including idempotency deduplication, sanitized `503` error/timeout handling, and intact production fail-closed guards.
+- [ ] **Production Custom Domain Email Verification & Delivery (PENDING):** Verify custom sending domain (SPF/DKIM/DMARC), provision domain-scoped production `RESEND_API_KEY` in secret manager, and verify real production inbox delivery (`docs/RESEND_EMAIL_SETUP_GUIDE.md`).
 - [x] Distributed Upstash Redis rate limiter implemented (`src/server/rate-limit/`) and live-verified against `clearcod-dev-redis` (Singapore) including cross-instance shared counters, concurrency, TTL expiration, tenant isolation, and sanitized `503` fail-closed behavior.
 - [ ] **Production Upstash Redis Secret-Manager Provisioning (PENDING):** Provision a dedicated production Upstash Redis instance and inject `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` via the production secret manager (`docs/UPSTASH_REDIS_SETUP_GUIDE.md`).
 

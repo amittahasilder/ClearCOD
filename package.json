@@ -31,6 +31,7 @@
     "test:rate-limit-email": "node --test tests/rate-limit-and-email.test.ts",
     "test:rate-limit-email:live": "node --test tests/integration/rate-limit-email.integration.test.ts",
     "test:upstash:live": "node --test tests/integration/upstash-redis-live.integration.test.ts",
+    "test:resend:live": "node --test tests/integration/resend-dev-live.integration.test.ts",
     "test:csv": "node --test tests/csv-import-parser.test.ts",
     "db:check": "node scripts/db-check.ts",
     "db:verify-role": "node scripts/db-verify-app-role.ts"
