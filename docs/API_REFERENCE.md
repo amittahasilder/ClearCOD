@@ -372,3 +372,15 @@ All endpoints enforce live verified session authentication, active workspace sel
 - `GET /api/settlements/[id]` & `GET /api/settlements`:
   - Eligible positive `SYNTHETIC_TEST` batches now report exact `awaitingConfirmationPoisha = reported − confirmed` (zero/negative remain `null`).
   - Signed settlement variance (`expected − reported`) is never altered by receipt allocations.
+
+
+## Step 11 — Secure Financial Reports, Operational Analytics & CSV Export
+All reporting endpoints are strictly read-only (`GET` only; `405` on mutations), run inside `REPEATABLE READ READ ONLY` tenant-scoped transactions, and return `Cache-Control: private, no-store`:
+- `GET /api/reports/overview` (`reports:financial:read`): Financial KPIs, settlement trend, receipt summary, allocation activity, and discrepancy summary (only if caller also holds `discrepancies:read`).
+- `GET /api/reports/settlements` (`reports:financial:read`): Paginated settlement cohort analysis by `statement_date` with separate expected/reported/variance/allocated/awaiting totals.
+- `GET /api/reports/couriers` (`reports:financial:read`): Courier-wise financial comparison within selected provenance.
+- `GET /api/reports/receipts` (`reports:financial:read`): Receipt-date cash records, payment channel breakdown, and current allocation balances.
+- `GET /api/reports/outstanding` (`reports:financial:read`): Positive settlements with `awaitingConfirmation > 0` and `Asia/Dhaka` aging buckets (excludes zero/negative batches).
+- `GET /api/reports/discrepancies` (`reports:financial:read` + `discrepancies:read`): Active non-superseded discrepancy cases from `ACTIVE` reconciliation snapshots (`OWNER`/`ADMIN`/`FINANCE` only).
+- `GET /api/reports/shipments` (`reports:operational:read`): Operational shipment status breakdown, courier counts, dispatch-date trend, and paginated operational rows with **zero financial fields** (accessible to all 5 roles including `OPERATIONS`).
+- `GET /api/reports/export` (`reports:export` + report-specific permission): Bounded UTF-8 CSV export (`max 5,000 rows`, `422 EXPORT_LIMIT_EXCEEDED` when exceeded) with CWE-1236 formula-injection neutralization via `sanitizeCsvExportCell`.

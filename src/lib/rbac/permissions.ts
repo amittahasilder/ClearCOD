@@ -33,6 +33,8 @@ export type EnforcedPermission =
   | "receipts:read"
   | "receipts:write"
   | "reports:financial:read"
+  | "reports:operational:read"
+  | "reports:export"
   | "receipts:allocate"
   | "imports:preview"
   | "imports:commit"
@@ -66,6 +68,8 @@ export const ENFORCED_PERMISSIONS: readonly EnforcedPermission[] = [
   "receipts:read",
   "receipts:write",
   "reports:financial:read",
+  "reports:operational:read",
+  "reports:export",
   "receipts:allocate",
   "imports:preview",
   "imports:commit",
@@ -110,6 +114,8 @@ export const ROLE_PERMISSION_ALLOWLIST: Readonly<
     "receipts:write",
     "receipts:allocate",
     "reports:financial:read",
+    "reports:operational:read",
+    "reports:export",
     "imports:preview",
     "imports:commit",
     "imports:history:read",
@@ -133,6 +139,8 @@ export const ROLE_PERMISSION_ALLOWLIST: Readonly<
     "receipts:write",
     "receipts:allocate",
     "reports:financial:read",
+    "reports:operational:read",
+    "reports:export",
     "imports:preview",
     "imports:commit",
     "imports:history:read",
@@ -152,6 +160,8 @@ export const ROLE_PERMISSION_ALLOWLIST: Readonly<
     "receipts:write",
     "receipts:allocate",
     "reports:financial:read",
+    "reports:operational:read",
+    "reports:export",
     "imports:preview",
     "imports:commit",
     "imports:history:read",
@@ -167,6 +177,7 @@ export const ROLE_PERMISSION_ALLOWLIST: Readonly<
     "orders:write",
     "shipments:read",
     "shipments:write",
+    "reports:operational:read",
   ],
   VIEWER: [
     "workspace:read",
@@ -176,6 +187,8 @@ export const ROLE_PERMISSION_ALLOWLIST: Readonly<
     "settlements:read",
     "receipts:read",
     "reports:financial:read",
+    "reports:operational:read",
+    "reports:export",
   ],
 };
 

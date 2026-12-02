@@ -8,6 +8,7 @@ import { OrganizationServiceError } from "@/server/services/organization-context
 import { OrderServiceError } from "@/server/services/orders";
 import { ReceiptAllocationError } from "@/server/services/receipt-allocation";
 import { ReceiptServiceError } from "@/server/services/receipts";
+import { ReportServiceError } from "@/server/services/reports";
 import { ReconciliationPreviewServiceError } from "@/server/services/reconciliation-preview";
 import { ReconciliationSnapshotServiceError } from "@/server/services/reconciliation-runs";
 import { SettlementServiceError } from "@/server/services/settlements";
@@ -267,6 +268,16 @@ export function mapApiException(
       message: error.message,
       status: error.statusCode,
       requestId,
+    });
+  }
+
+  if (error instanceof ReportServiceError) {
+    return apiError({
+      code: error.code,
+      message: error.message,
+      status: error.statusCode,
+      requestId,
+      details: error.details,
     });
   }
 

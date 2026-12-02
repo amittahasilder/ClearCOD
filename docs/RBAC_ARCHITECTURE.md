@@ -134,3 +134,11 @@ All `SECURITY DEFINER` functions declare `SET search_path = pg_catalog, pg_temp`
 - `POST /api/receipt-allocations` (both synthetic and legacy):
   - Allowed: `OWNER`, `ADMIN`, `FINANCE` only (re-verified live inside PostgreSQL under `pg_advisory_xact_lock_shared('clearcod:org-team:<org>')`).
   - Denied: `VIEWER`, `OPERATIONS`, suspended, unverified, and unauthenticated callers (`401`/`403`).
+
+
+## Step 11 — Reporting & CSV Export RBAC Permissions
+- Activated explicit reporting permissions in `src/lib/rbac/permissions.ts`:
+  - `reports:financial:read`: `OWNER`, `ADMIN`, `FINANCE`, `VIEWER` (denied to `OPERATIONS`).
+  - `reports:operational:read`: `OWNER`, `ADMIN`, `FINANCE`, `OPERATIONS`, `VIEWER` (operational shipment analytics only, zero financial fields).
+  - `reports:export`: `OWNER`, `ADMIN`, `FINANCE`, `VIEWER` (financial CSV exports; `OPERATIONS` may export operational `shipments` CSV only).
+- Discrepancy reports (`/api/reports/discrepancies` and `report=discrepancies` CSV export) enforce `discrepancies:read` in addition to `reports:financial:read`, keeping `VIEWER` and `OPERATIONS` excluded (`403`).

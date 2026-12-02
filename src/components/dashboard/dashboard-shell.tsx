@@ -32,6 +32,7 @@ interface DashboardShellProps {
     | "receipts"
     | "payment-reconciliation"
     | "import"
+    | "reports"
     | "team";
   readonly activeWorkspaces?: readonly WorkspaceOption[];
   readonly children?: ReactNode;
@@ -152,7 +153,9 @@ function buildNavItems(role: OrganizationRole): readonly NavItem[] {
     canPreviewImports
       ? { id: "import", label: "Import Data", href: "/dashboard/import", available: true }
       : { id: "import", label: "Import Data", available: false, badge: "Restricted" },
-    { id: "reports", label: "Reports", available: false, badge: "Soon" },
+    roleHasPermission(role, "reports:operational:read")
+      ? { id: "reports", label: "Reports", href: "/dashboard/reports", available: true }
+      : { id: "reports", label: "Reports", available: false, badge: "Restricted" },
     canReadTeam
       ? { id: "team", label: "Team", href: "/dashboard/team", available: true }
       : { id: "team", label: "Team", available: false, badge: "Restricted" },
@@ -177,6 +180,7 @@ function NavList({
     | "receipts"
     | "payment-reconciliation"
     | "import"
+    | "reports"
     | "team";
   readonly onNavigate?: () => void;
 }) {

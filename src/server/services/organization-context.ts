@@ -481,6 +481,7 @@ export async function withAuthorizedTenantTransaction<T>(
     readonly organizationId?: string | null;
     readonly allowedRoles?: readonly OrganizationRole[];
     readonly requiredPermission?: Permission;
+    readonly readOnlySnapshot?: boolean;
   },
   work: (
     ctx: AuthorizedWorkspaceContext & { readonly client: PoolClient },
@@ -494,7 +495,11 @@ export async function withAuthorizedTenantTransaction<T>(
   const client = await pool.connect();
 
   try {
-    await client.query("BEGIN");
+    await client.query(
+      options.readOnlySnapshot
+        ? "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"
+        : "BEGIN",
+    );
     await client.query(
       "SELECT pg_catalog.set_config('app.current_org_id', $1, true)",
       [authorized.organization.id],
