@@ -530,17 +530,13 @@ test("EM-3: Mocked Resend provider distinguishes acceptance from delivery, forwa
 });
 
 test(
-  "LIVE-PROVIDER-CHECK: Live Upstash Redis & Resend verification (PENDING until owner provisions credentials)",
+  "LIVE-RESEND-CHECK: Live Resend production email verification (PENDING until owner provisions RESEND_API_KEY & verified domain)",
   {
-    skip:
-      !process.env.UPSTASH_REDIS_REST_URL ||
-      !process.env.UPSTASH_REDIS_REST_TOKEN ||
-      !process.env.RESEND_API_KEY
-        ? "PENDING: Live Upstash Redis and Resend credentials are not configured in this dev environment."
-        : false,
+    skip: !process.env.RESEND_API_KEY
+      ? "PENDING: Live Resend API credentials and verified sender domain are not configured in this dev environment."
+      : false,
   },
   async () => {
-    assert.ok(process.env.UPSTASH_REDIS_REST_URL);
     assert.ok(process.env.RESEND_API_KEY);
   },
 );

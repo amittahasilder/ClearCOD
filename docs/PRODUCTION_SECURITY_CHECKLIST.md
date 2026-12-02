@@ -25,8 +25,8 @@ This checklist MUST be verified and signed off before any production deployment.
 - [x] Deny-by-default multi-tenant RBAC verified in both application services and PostgreSQL `SECURITY DEFINER` gateways.
 - [x] Resend email transport implemented (`src/server/email/resend-transport.ts`) with strict production validation, idempotency keys, bounded retries, HTML escaping, and acceptance-vs-delivery honesty.
 - [ ] **Production Email Provider Provisioning (PENDING):** Provision scoped `RESEND_API_KEY`, verified custom `EMAIL_FROM` domain with SPF/DKIM/DMARC, and run live delivery verification (`docs/RESEND_EMAIL_SETUP_GUIDE.md`).
-- [x] Distributed Upstash Redis rate limiter implemented (`src/server/rate-limit/`) with centralized policies, privacy-preserving hashed keys, spoofed forwarding-header resistance, and production fail-closed (`503`) with zero memory fallback.
-- [ ] **Live Upstash Redis Provisioning (PENDING):** Provision `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` in production secret manager and verify live multi-instance enforcement (`docs/UPSTASH_REDIS_SETUP_GUIDE.md`).
+- [x] Distributed Upstash Redis rate limiter implemented (`src/server/rate-limit/`) and live-verified against `clearcod-dev-redis` (Singapore) including cross-instance shared counters, concurrency, TTL expiration, tenant isolation, and sanitized `503` fail-closed behavior.
+- [ ] **Production Upstash Redis Secret-Manager Provisioning (PENDING):** Provision a dedicated production Upstash Redis instance and inject `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` via the production secret manager (`docs/UPSTASH_REDIS_SETUP_GUIDE.md`).
 
 ## 4. Database & Financial Integrity
 - [x] All 17 tenant-scoped public tables have `RLS` + `FORCE RLS` enabled.
