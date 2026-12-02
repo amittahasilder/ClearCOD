@@ -6,6 +6,7 @@ import type { SettlementBatchDetailDto } from "@/server/services/settlements";
 
 interface SettlementDetailPanelProps {
   readonly settlement: SettlementBatchDetailDto;
+  readonly canAllocate?: boolean;
 }
 
 function formatBdt(val: string | null): string {
@@ -24,7 +25,13 @@ function formatSignedBdt(val: string | null): string {
 
 export function SettlementDetailPanel({
   settlement,
+  canAllocate = false,
 }: SettlementDetailPanelProps) {
+  const hasAwaitingConfirmation =
+    settlement.awaitingConfirmationPoisha !== null &&
+    BigInt(settlement.awaitingConfirmationPoisha) > BigInt(0);
+  const showAllocateAction =
+    canAllocate && settlement.isSyntheticTest && hasAwaitingConfirmation;
   return (
     <div className="space-y-6">
       {/* Breadcrumb & Header */}
@@ -135,14 +142,16 @@ export function SettlementDetailPanel({
             Awaiting Confirmation
           </p>
           <p className="mt-1 font-mono text-lg font-semibold text-[#1D4ED8]">
-            {settlement.isSyntheticTest
-              ? "Not Eligible"
-              : formatBdt(settlement.awaitingConfirmationBdt)}
+            {settlement.awaitingConfirmationBdt !== null
+              ? formatBdt(settlement.awaitingConfirmationBdt)
+              : "Not Eligible"}
           </p>
           <p className="mt-0.5 text-[10px] text-slate-400">
-            {settlement.isSyntheticTest
-              ? "Isolated from receipts in Step 10A"
-              : "Positive balance remaining"}
+            {settlement.awaitingConfirmationBdt === null
+              ? "Non-positive settlement (≤ ৳0.00)"
+              : settlement.isSyntheticTest
+                ? "Synthetic test balance remaining"
+                : "Positive balance remaining"}
           </p>
         </div>
       </div>
@@ -298,21 +307,29 @@ export function SettlementDetailPanel({
         )}
       </section>
 
-      {/* Receipt Allocations (Read-only; NO creation or allocation controls) */}
+      {/* Receipt Allocations */}
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-        <h2 className="text-sm font-semibold text-[#0B1B34]">
-          Receipt Allocations ({settlement.allocations.length})
-        </h2>
-        {settlement.isSyntheticTest ? (
-          <p className="mt-2 text-xs text-amber-900">
-            Synthetic test settlements are permanently blocked from receipt
-            allocation at both the PostgreSQL trigger and application layers in
-            Step 10A. Receipt creation and isolated confirmation workflows are
-            out of scope for this milestone.
-          </p>
-        ) : settlement.allocations.length === 0 ? (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-[#0B1B34]">
+            Receipt Allocations ({settlement.allocations.length})
+          </h2>
+          {showAllocateAction ? (
+            <Link
+              href={`/dashboard/payment-reconciliation?settlementBatchId=${settlement.id}`}
+              data-testid="settlement-allocate-action"
+              className="rounded-xl bg-[#0B1B34] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#152d54]"
+            >
+              Allocate Synthetic Receipt →
+            </Link>
+          ) : null}
+        </div>
+        {settlement.allocations.length === 0 ? (
           <p className="mt-2 text-xs text-slate-500">
-            No receipt allocations recorded for this settlement batch.
+            {settlement.isSyntheticTest
+              ? settlement.awaitingConfirmationPoisha === null
+                ? "Non-positive synthetic test settlement batches cannot receive positive receipt allocations."
+                : "No synthetic test receipt allocations recorded for this settlement batch yet."
+              : "No receipt allocations recorded for this settlement batch."}
           </p>
         ) : (
           <div className="mt-3 overflow-x-auto">

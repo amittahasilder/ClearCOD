@@ -697,8 +697,10 @@ export async function getReceiptDetail(
           `SELECT id, action, actor_user_id, request_id, created_at
              FROM public.audit_logs
             WHERE organization_id = $1
-              AND entity_type = 'receipt'
-              AND entity_id = $2
+              AND (
+                (entity_type = 'receipt' AND entity_id = $2)
+                OR (entity_type = 'receipt_allocation' AND after_state->>'receiptId' = $2::text)
+              )
             ORDER BY created_at DESC
             LIMIT 25`,
           [organization.id, cleanId],

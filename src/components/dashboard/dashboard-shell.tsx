@@ -30,6 +30,7 @@ interface DashboardShellProps {
     | "discrepancies"
     | "settlements"
     | "receipts"
+    | "payment-reconciliation"
     | "import"
     | "team";
   readonly activeWorkspaces?: readonly WorkspaceOption[];
@@ -135,6 +136,19 @@ function buildNavItems(role: OrganizationRole): readonly NavItem[] {
           available: false,
           badge: "Restricted",
         },
+    canReadReceipts && canReadSettlements
+      ? {
+          id: "payment-reconciliation",
+          label: "Payment Reconciliation",
+          href: "/dashboard/payment-reconciliation",
+          available: true,
+        }
+      : {
+          id: "payment-reconciliation",
+          label: "Payment Reconciliation",
+          available: false,
+          badge: "Restricted",
+        },
     canPreviewImports
       ? { id: "import", label: "Import Data", href: "/dashboard/import", available: true }
       : { id: "import", label: "Import Data", available: false, badge: "Restricted" },
@@ -161,6 +175,7 @@ function NavList({
     | "discrepancies"
     | "settlements"
     | "receipts"
+    | "payment-reconciliation"
     | "import"
     | "team";
   readonly onNavigate?: () => void;

@@ -982,7 +982,8 @@ describe("ClearCOD Step 10A — Secure Settlement Management Live Integration Su
     assert.equal(detail.provenanceClass, "SYNTHETIC_TEST");
     assert.equal(detail.isSyntheticTest, true);
     assert.equal(detail.eligibleForRealSettlement, false);
-    assert.equal(detail.awaitingConfirmationPoisha, null);
+    // Step 10C: positive synthetic batches track awaitingConfirmationPoisha = reported - confirmed
+    assert.equal(detail.awaitingConfirmationPoisha, "284000");
     assert.equal(detail.sourceReconciliationRunId, posSnapshotId);
     assert.equal((detail.items as unknown[]).length, 2);
     assert.equal((detail.allocations as unknown[]).length, 0);

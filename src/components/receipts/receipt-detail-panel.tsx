@@ -6,6 +6,7 @@ import type { ReceiptDetailDto } from "@/server/services/receipts";
 
 interface ReceiptDetailPanelProps {
   readonly receipt: ReceiptDetailDto;
+  readonly canAllocate?: boolean;
 }
 
 function formatBdt(val: string): string {
@@ -14,7 +15,16 @@ function formatBdt(val: string): string {
   return `${neg ? "-" : ""}৳${clean}`;
 }
 
-export function ReceiptDetailPanel({ receipt }: ReceiptDetailPanelProps) {
+export function ReceiptDetailPanel({
+  receipt,
+  canAllocate = false,
+}: ReceiptDetailPanelProps) {
+  const hasUnallocatedBalance = BigInt(receipt.unallocatedPoisha) > BigInt(0);
+  const showAllocateAction =
+    canAllocate &&
+    receipt.isSyntheticTest &&
+    receipt.status === "RECORDED" &&
+    hasUnallocatedBalance;
   return (
     <div className="space-y-6">
       <div>
@@ -145,21 +155,27 @@ export function ReceiptDetailPanel({ receipt }: ReceiptDetailPanelProps) {
         </dl>
       </section>
 
-      {/* Allocations (Read-only; NO allocation controls in Step 10B) */}
+      {/* Allocations */}
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-        <h2 className="text-sm font-semibold text-[#0B1B34]">
-          Settlement Allocations ({receipt.allocations.length})
-        </h2>
-        {receipt.isSyntheticTest ? (
-          <p className="mt-2 text-xs text-amber-900">
-            Synthetic test receipts are permanently blocked from settlement
-            allocation at both the PostgreSQL trigger and application layers in
-            Step 10B. Isolated synthetic allocation workflows are reserved for
-            Step 10C.
-          </p>
-        ) : receipt.allocations.length === 0 ? (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-[#0B1B34]">
+            Settlement Allocations ({receipt.allocations.length})
+          </h2>
+          {showAllocateAction ? (
+            <Link
+              href={`/dashboard/payment-reconciliation?receiptId=${receipt.id}`}
+              data-testid="receipt-allocate-action"
+              className="rounded-xl bg-[#0B1B34] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#152d54]"
+            >
+              Allocate Synthetic Receipt →
+            </Link>
+          ) : null}
+        </div>
+        {receipt.allocations.length === 0 ? (
           <p className="mt-2 text-xs text-slate-500">
-            No settlement allocations recorded for this receipt.
+            {receipt.isSyntheticTest
+              ? "No synthetic test settlement allocations recorded for this receipt yet."
+              : "No settlement allocations recorded for this receipt."}
           </p>
         ) : (
           <div className="mt-3 overflow-x-auto">

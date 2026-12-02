@@ -589,6 +589,8 @@ export async function getSettlementBatchDetail(
         statement_date: string;
         currency_code: string;
         courier_reported_settlement_poisha: string;
+        expected_settlement_poisha: string | null;
+        signed_variance_poisha: string | null;
         status: string;
         notes: string;
         created_at: Date | string;
@@ -613,6 +615,8 @@ export async function getSettlementBatchDetail(
                 b.statement_date::text AS statement_date,
                 b.currency_code,
                 b.courier_reported_settlement_poisha::text AS courier_reported_settlement_poisha,
+                b.expected_settlement_poisha::text AS expected_settlement_poisha,
+                b.signed_variance_poisha::text AS signed_variance_poisha,
                 b.status,
                 b.notes,
                 b.created_at,
@@ -731,8 +735,10 @@ export async function getSettlementBatchDetail(
           `SELECT id, action, actor_user_id, request_id, created_at
              FROM public.audit_logs
             WHERE organization_id = $1
-              AND entity_type = 'settlement_batch'
-              AND entity_id = $2
+              AND (
+                (entity_type = 'settlement_batch' AND entity_id = $2)
+                OR (entity_type = 'receipt_allocation' AND after_state->>'settlementBatchId' = $2::text)
+              )
             ORDER BY created_at DESC
             LIMIT 25`,
           [organization.id, cleanId],
@@ -842,11 +848,26 @@ export async function getSettlementBatchDetail(
         batch.courier_reported_settlement_poisha,
         "courier_reported_settlement_poisha",
       );
-      const expected = items.length > 0 ? sumExpected : null;
+      const expected =
+        items.length > 0
+          ? sumExpected
+          : batch.expected_settlement_poisha !== null
+            ? parseDbBigIntPoisha(
+                batch.expected_settlement_poisha,
+                "expected_settlement_poisha",
+              )
+            : null;
       const isSyntheticTest = batch.provenance_class === "SYNTHETIC_TEST";
-      const awaiting =
-        !isSyntheticTest && reported > ZERO ? reported - activeAllocated : null;
-      const variance = expected !== null ? expected - reported : null;
+      const awaiting = reported > ZERO ? reported - activeAllocated : null;
+      const variance =
+        expected !== null
+          ? expected - reported
+          : batch.signed_variance_poisha !== null
+            ? parseDbBigIntPoisha(
+                batch.signed_variance_poisha,
+                "signed_variance_poisha",
+              )
+            : null;
 
       const expSer = serializeNullableExactPoisha(expected);
       const awaitSer = serializeNullableExactPoisha(awaiting);
@@ -986,9 +1007,7 @@ async function queryProvenanceBucket(
   const variance =
     expected !== null && reported !== null ? expected - reported : null;
   const awaiting =
-    provenanceClass === "LEGACY_UNCLASSIFIED" && eligiblePositive !== null
-      ? eligiblePositive - allocated
-      : null;
+    eligiblePositive !== null ? eligiblePositive - allocated : null;
 
   const expSer = serializeNullableExactPoisha(expected);
   const repSer = serializeNullableExactPoisha(reported);

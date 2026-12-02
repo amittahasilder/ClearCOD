@@ -186,6 +186,8 @@ export interface ReceiptAllocationRecordDto {
   readonly externalBatchRef: string;
   readonly courierId: string;
   readonly courierDisplayName: string;
+  readonly provenanceClass: ReceiptProvenanceClass;
+  readonly isSyntheticTest: boolean;
   readonly allocatedPoisha: string;
   readonly allocatedBdt: string;
   readonly status: string;
@@ -362,6 +364,7 @@ export async function queryDashboardSummaryInTenantTx(
             AND rc.id = ra.receipt_id
           WHERE ra.organization_id = $1
             AND ra.status = 'ACTIVE'
+            AND ra.provenance_class <> 'SYNTHETIC_TEST'
             AND sb.provenance_class <> 'SYNTHETIC_TEST'
             AND rc.provenance_class <> 'SYNTHETIC_TEST'`,
         [organization.id],
@@ -1004,9 +1007,9 @@ export async function listSettlements(
               )
             : null;
         const isSyntheticTest = r.provenance_class === "SYNTHETIC_TEST";
-        // Synthetic test settlements are not eligible for receipt confirmation in Step 10A
-        const awaiting =
-          !isSyntheticTest && reported > ZERO ? reported - confirmed : null;
+        // Eligible positive settlements (legacy or isolated synthetic test) track awaiting confirmation;
+        // zero or negative settlements never accept positive receipt allocations (awaiting = null).
+        const awaiting = reported > ZERO ? reported - confirmed : null;
         const variance = expected !== null ? expected - reported : null;
 
         const expectedSer = serializeNullableExactPoisha(expected);
@@ -1288,6 +1291,11 @@ export async function listReceiptAllocations(
     "status",
     ALLOCATION_STATUSES,
   );
+  const provenanceClass = parseOptionalEnumParam(
+    searchParams,
+    "provenanceClass",
+    RECEIPT_PROVENANCE_CLASSES,
+  );
   const receiptId = parseOptionalUuidParam(searchParams, "receiptId");
   const settlementBatchId = parseOptionalUuidParam(
     searchParams,
@@ -1320,6 +1328,10 @@ export async function listReceiptAllocations(
         params.push(status);
         conditions.push(`a.status = $${params.length}`);
       }
+      if (provenanceClass) {
+        params.push(provenanceClass);
+        conditions.push(`a.provenance_class = $${params.length}`);
+      }
       if (receiptId) {
         params.push(receiptId);
         conditions.push(`a.receipt_id = $${params.length}`);
@@ -1348,6 +1360,7 @@ export async function listReceiptAllocations(
         external_batch_ref: string;
         courier_id: string;
         courier_display_name: string;
+        provenance_class: ReceiptProvenanceClass;
         allocated_poisha: string;
         status: string;
         created_at: Date | string;
@@ -1360,6 +1373,7 @@ export async function listReceiptAllocations(
                 b.external_batch_ref,
                 r.courier_id,
                 c.display_name AS courier_display_name,
+                a.provenance_class,
                 a.allocated_poisha::text AS allocated_poisha,
                 a.status,
                 a.created_at,
@@ -1393,6 +1407,8 @@ export async function listReceiptAllocations(
           externalBatchRef: r.external_batch_ref,
           courierId: r.courier_id,
           courierDisplayName: r.courier_display_name,
+          provenanceClass: r.provenance_class,
+          isSyntheticTest: r.provenance_class === "SYNTHETIC_TEST",
           allocatedPoisha: allocated.toString(),
           allocatedBdt: formatExactBigIntPoishaToDecimal(allocated),
           status: r.status,

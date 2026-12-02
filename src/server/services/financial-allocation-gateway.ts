@@ -1,12 +1,14 @@
 import "server-only";
 
 import { getAppDbPool } from "@/server/db/app-db";
+import { resolveServerSyntheticImportPolicy } from "@/server/services/import-preview-policy";
 import {
   OrganizationServiceError,
   requireOrganizationPermission,
 } from "@/server/services/organization-context";
 import {
   allocateReceiptViaSecureGateway,
+  allocateSyntheticReceiptViaSecureGateway,
   ReceiptAllocationError,
   withFinancialConcurrencyRetry,
   type AllocateReceiptOptions,
@@ -85,10 +87,81 @@ export async function executeAuthenticatedReceiptAllocation(
 
   const pool = getAppDbPool();
 
+  // Inspect tenant-scoped provenance before routing so SYNTHETIC_TEST <-> SYNTHETIC_TEST
+  // goes through the dedicated synthetic allocation gateway under server synthetic policy,
+  // while mixed-provenance is rejected immediately and LEGACY_UNCLASSIFIED stays untouched.
+  let targetGateway: "LEGACY" | "SYNTHETIC" = "LEGACY";
+  {
+    const inspectClient = await pool.connect();
+    try {
+      await inspectClient.query("BEGIN READ ONLY");
+      await inspectClient.query(
+        `SELECT set_config('app.current_org_id', $1, true)`,
+        [ctx.organization.id],
+      );
+      const [receiptRes, batchRes] = await Promise.all([
+        inspectClient.query<{ provenance_class: string }>(
+          `SELECT provenance_class
+             FROM public.receipts
+            WHERE organization_id = $1 AND id = $2`,
+          [ctx.organization.id, payload.receiptId],
+        ),
+        inspectClient.query<{ provenance_class: string }>(
+          `SELECT provenance_class
+             FROM public.settlement_batches
+            WHERE organization_id = $1 AND id = $2`,
+          [ctx.organization.id, payload.settlementBatchId],
+        ),
+      ]);
+      await inspectClient.query("COMMIT");
+
+      const receiptProv = receiptRes.rows[0]?.provenance_class ?? null;
+      const batchProv = batchRes.rows[0]?.provenance_class ?? null;
+
+      if (receiptProv === "SYNTHETIC_TEST" && batchProv === "SYNTHETIC_TEST") {
+        const policy = resolveServerSyntheticImportPolicy(ctx.organization.id);
+        if (!policy.allowed) {
+          throw new ReceiptAllocationError(
+            policy.code === "WORKSPACE_NOT_APPROVED_FOR_SYNTHETIC_IMPORT"
+              ? "SYNTHETIC_WORKSPACE_NOT_ALLOWED"
+              : "SYNTHETIC_IMPORT_DISABLED",
+            policy.message,
+          );
+        }
+        targetGateway = "SYNTHETIC";
+      } else if (
+        batchProv === "SYNTHETIC_TEST" &&
+        receiptProv === "LEGACY_UNCLASSIFIED"
+      ) {
+        throw new ReceiptAllocationError(
+          "SYNTHETIC_SETTLEMENT_NOT_ALLOCATABLE",
+          "Cannot allocate a legacy receipt to a synthetic test settlement batch.",
+        );
+      } else if (
+        receiptProv === "SYNTHETIC_TEST" &&
+        batchProv === "LEGACY_UNCLASSIFIED"
+      ) {
+        throw new ReceiptAllocationError(
+          "SYNTHETIC_RECEIPT_NOT_ALLOCATABLE",
+          "Cannot allocate a synthetic test receipt to a legacy settlement batch.",
+        );
+      }
+    } catch (err: unknown) {
+      await inspectClient.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      inspectClient.release();
+    }
+  }
+
   const result = await withFinancialConcurrencyRetry(async () => {
     const client = await pool.connect();
     try {
-      return await allocateReceiptViaSecureGateway(
+      const gatewayFn =
+        targetGateway === "SYNTHETIC"
+          ? allocateSyntheticReceiptViaSecureGateway
+          : allocateReceiptViaSecureGateway;
+      return await gatewayFn(
         client,
         {
           authUserId: ctx.session.authUserId,

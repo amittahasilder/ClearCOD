@@ -176,6 +176,27 @@
       "when": 1796000060000,
       "tag": "0024_receipt_write_gateway_security",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1796010000000,
+      "tag": "0025_synthetic_allocation_provenance_and_isolation",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1796010060000,
+      "tag": "0026_synthetic_allocation_gateway_security",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1796010120000,
+      "tag": "0027_synthetic_allocation_gateway_lock_fix",
+      "breakpoints": true
     }
   ]
 }

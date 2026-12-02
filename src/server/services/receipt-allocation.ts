@@ -29,7 +29,11 @@ export type ReceiptAllocationErrorCode =
   | "BATCH_NOT_FOUND"
   | "BATCH_NON_POSITIVE_SETTLEMENT"
   | "SYNTHETIC_SETTLEMENT_NOT_ALLOCATABLE"
+  | "SYNTHETIC_ALLOCATION_IMMUTABLE"
+  | "SYNTHETIC_IMPORT_DISABLED"
+  | "SYNTHETIC_WORKSPACE_NOT_ALLOWED"
   | "COURIER_MISMATCH"
+  | "CURRENCY_MISMATCH"
   | "DUPLICATE_ACTIVE_ALLOCATION"
   | "RECEIPT_OVER_ALLOCATION"
   | "BATCH_OVER_ALLOCATION"
@@ -118,6 +122,7 @@ export interface AllocateReceiptResult {
   readonly batchTotalAllocatedPoisha: bigint;
   readonly batchAwaitingConfirmationPoisha: bigint;
   readonly batchStatus: "PARTIALLY_CONFIRMED" | "CONFIRMED";
+  readonly provenanceClass?: "LEGACY_UNCLASSIFIED" | "SYNTHETIC_TEST";
   readonly idempotentReplay?: boolean;
 }
 
@@ -311,6 +316,18 @@ export function mapDatabaseAllocationError(
     return new ReceiptAllocationError(
       "BATCH_NON_POSITIVE_SETTLEMENT",
       "Cannot allocate a positive receipt to a non-positive settlement batch.",
+    );
+  }
+  if (rawMessage.includes("SYNTHETIC_ALLOCATION_IMMUTABLE")) {
+    return new ReceiptAllocationError(
+      "SYNTHETIC_ALLOCATION_IMMUTABLE",
+      "Synthetic test receipt allocations cannot be modified or reversed.",
+    );
+  }
+  if (rawMessage.includes("CURRENCY_MISMATCH")) {
+    return new ReceiptAllocationError(
+      "CURRENCY_MISMATCH",
+      "Receipt and settlement batch currencies must match.",
     );
   }
   if (
@@ -512,6 +529,167 @@ export async function allocateReceiptViaSecureGateway(
         "batch_awaiting_confirmation_poisha",
       ),
       batchStatus: row.batch_status,
+      provenanceClass: "LEGACY_UNCLASSIFIED",
+      idempotentReplay: Boolean(row.idempotent_replay),
+    };
+  } catch (error: unknown) {
+    await client.query("ROLLBACK").catch(() => {});
+    if (
+      error instanceof Error &&
+      error.message === "INTENTIONAL_PRE_COMMIT_FAILURE"
+    ) {
+      throw error;
+    }
+    throw mapDatabaseAllocationError(error);
+  }
+}
+
+/**
+ * Invokes the hardened PostgreSQL `SECURITY DEFINER` synthetic receipt allocation
+ * gateway (`public.app_allocate_synthetic_receipt_to_batch`) for strictly isolated
+ * `SYNTHETIC_TEST <-> SYNTHETIC_TEST` allocations (Step 10C).
+ *
+ * Mixed-provenance (`SYNTHETIC_TEST` vs `LEGACY_UNCLASSIFIED`) and non-positive
+ * settlements are permanently rejected inside PostgreSQL.
+ */
+export async function allocateSyntheticReceiptViaSecureGateway(
+  client: QueryablePgClient,
+  input: SecureGatewayAllocateReceiptInput,
+  options?: AllocateReceiptOptions,
+): Promise<AllocateReceiptResult> {
+  const authUserId = input.authUserId.trim();
+  if (!authUserId) {
+    throw new ReceiptAllocationError(
+      "UNAUTHORIZED",
+      "Verified authentication is required.",
+    );
+  }
+  if (
+    !isValidUuid(input.organizationId) ||
+    !isValidUuid(input.receiptId) ||
+    !isValidUuid(input.settlementBatchId)
+  ) {
+    throw new ReceiptAllocationError(
+      "INVALID_PARAMETERS",
+      "Organization, receipt, and settlement batch IDs must be valid UUIDs.",
+    );
+  }
+
+  if (
+    input.actorRole !== undefined &&
+    !isReceiptAllocationRole(input.actorRole)
+  ) {
+    throw new ReceiptAllocationError(
+      "FORBIDDEN",
+      "Your organization role is not permitted to allocate receipts.",
+    );
+  }
+
+  let allocatedPoisha: bigint;
+  try {
+    allocatedPoisha = assertValidPgBigIntPoisha(
+      input.allocatedPoisha,
+      "allocatedPoisha",
+    );
+  } catch {
+    throw new ReceiptAllocationError(
+      "INVALID_ALLOCATION_AMOUNT",
+      "Allocation amount must be a valid PostgreSQL BIGINT poisha integer.",
+    );
+  }
+
+  if (allocatedPoisha <= ZERO) {
+    throw new ReceiptAllocationError(
+      "INVALID_ALLOCATION_AMOUNT",
+      "Allocation amount must be strictly positive (> 0 poisha).",
+    );
+  }
+
+  const lockTimeoutMs = options?.lockTimeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS;
+  const statementTimeoutMs =
+    options?.statementTimeoutMs ?? DEFAULT_STATEMENT_TIMEOUT_MS;
+  const isolationLevel = options?.isolationLevel ?? DEFAULT_ISOLATION_LEVEL;
+
+  await client.query(buildBeginSql(isolationLevel));
+  try {
+    await client.query(
+      `SELECT set_config('app.current_org_id', $1, true),
+              set_config('lock_timeout', $2, true),
+              set_config('statement_timeout', $3, true)`,
+      [input.organizationId, `${lockTimeoutMs}ms`, `${statementTimeoutMs}ms`],
+    );
+
+    const gwRes = await client.query<{
+      allocation_id: string;
+      audit_log_id: string;
+      allocated_poisha: string;
+      receipt_total_allocated_poisha: string;
+      receipt_remaining_poisha: string;
+      batch_total_allocated_poisha: string;
+      batch_awaiting_confirmation_poisha: string;
+      batch_status: "PARTIALLY_CONFIRMED" | "CONFIRMED";
+      idempotent_replay: boolean;
+    }>(
+      `SELECT allocation_id,
+              audit_log_id,
+              allocated_poisha::text AS allocated_poisha,
+              receipt_total_allocated_poisha::text AS receipt_total_allocated_poisha,
+              receipt_remaining_poisha::text AS receipt_remaining_poisha,
+              batch_total_allocated_poisha::text AS batch_total_allocated_poisha,
+              batch_awaiting_confirmation_poisha::text AS batch_awaiting_confirmation_poisha,
+              batch_status,
+              idempotent_replay
+         FROM public.app_allocate_synthetic_receipt_to_batch($1, $2, $3, $4, $5, $6, $7)`,
+      [
+        authUserId,
+        input.organizationId,
+        input.receiptId,
+        input.settlementBatchId,
+        allocatedPoisha.toString(),
+        input.idempotencyKey?.trim() || null,
+        input.requestId?.trim() || null,
+      ],
+    );
+
+    const row = gwRes.rows[0];
+    if (!row) {
+      throw new ReceiptAllocationError(
+        "FINANCIAL_INTEGRITY_ERROR",
+        "Synthetic receipt allocation gateway returned no result.",
+      );
+    }
+
+    if (options?.beforeCommitHook) {
+      await options.beforeCommitHook();
+    }
+
+    await client.query("COMMIT");
+
+    return {
+      allocationId: row.allocation_id,
+      auditLogId: row.audit_log_id,
+      allocatedPoisha: parseDbBigIntPoisha(
+        row.allocated_poisha,
+        "allocated_poisha",
+      ),
+      receiptTotalAllocatedPoisha: parseDbBigIntPoisha(
+        row.receipt_total_allocated_poisha,
+        "receipt_total_allocated_poisha",
+      ),
+      receiptRemainingPoisha: parseDbBigIntPoisha(
+        row.receipt_remaining_poisha,
+        "receipt_remaining_poisha",
+      ),
+      batchTotalAllocatedPoisha: parseDbBigIntPoisha(
+        row.batch_total_allocated_poisha,
+        "batch_total_allocated_poisha",
+      ),
+      batchAwaitingConfirmationPoisha: parseDbBigIntPoisha(
+        row.batch_awaiting_confirmation_poisha,
+        "batch_awaiting_confirmation_poisha",
+      ),
+      batchStatus: row.batch_status,
+      provenanceClass: "SYNTHETIC_TEST",
       idempotentReplay: Boolean(row.idempotent_replay),
     };
   } catch (error: unknown) {

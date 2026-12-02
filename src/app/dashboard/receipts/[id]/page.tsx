@@ -7,6 +7,8 @@ import { DashboardShell } from "@/components/dashboard/dashboard-shell";
 import { WorkspaceSelectorScreen } from "@/components/dashboard/workspace-selector-screen";
 import { ReceiptDetailPanel } from "@/components/receipts/receipt-detail-panel";
 import { isValidUuid } from "@/lib/organizations/validation";
+import { roleHasPermission } from "@/lib/rbac/permissions";
+import { resolveServerSyntheticImportPolicy } from "@/server/services/import-preview-policy";
 import { resolveProtectedDashboardContext } from "@/server/services/dashboard-page-context";
 import {
   getReceiptDetail,
@@ -98,9 +100,13 @@ export default async function ReceiptDetailPage({
     );
   }
 
+  const canAllocate =
+    roleHasPermission(resolved.shell.role, "receipts:allocate") &&
+    resolveServerSyntheticImportPolicy(resolved.shell.organizationId).allowed;
+
   return (
     <DashboardShell {...resolved.shell} activeNav="receipts">
-      <ReceiptDetailPanel receipt={receipt} />
+      <ReceiptDetailPanel receipt={receipt} canAllocate={canAllocate} />
     </DashboardShell>
   );
 }

@@ -358,3 +358,17 @@ All endpoints enforce live verified session authentication, active workspace sel
 ### `GET /api/receipts/[id]`
 - **Permission:** `receipts:read` (`OWNER`, `ADMIN`, `FINANCE`, `VIEWER`; `403` for `OPERATIONS`)
 - **Response (`200 OK`):** `{ ok: true, requestId, data: { receipt: ReceiptDetailDto } }` including courier metadata, provenance notice, exact recorded/allocated/unallocated balances, read-only `allocations[]` (always empty for `SYNTHETIC_TEST`), and immutable `auditLogs[]`, or `404 RECEIPT_NOT_FOUND`. Unsupported methods (`POST`, `PUT`, `PATCH`, `DELETE`) return `405 Method Not Allowed`.
+
+
+## Step 10C — Isolated Synthetic Receipt Allocation & Payment Reconciliation
+- `GET /api/receipt-allocations`:
+  - Supports optional `provenanceClass` (`LEGACY_UNCLASSIFIED` | `SYNTHETIC_TEST`), `status`, `receiptId`, `settlementBatchId`.
+  - Returns `provenanceClass` and `isSyntheticTest` on every allocation row.
+- `POST /api/receipt-allocations`:
+  - Routes `SYNTHETIC_TEST ↔ SYNTHETIC_TEST` pairs through `public.app_allocate_synthetic_receipt_to_batch(...)` under `resolveServerSyntheticImportPolicy` (fail-closed `403` in production and unapproved workspaces).
+  - Permanently rejects mixed-provenance pairs (`409 SYNTHETIC_RECEIPT_NOT_ALLOCATABLE` / `SYNTHETIC_SETTLEMENT_NOT_ALLOCATABLE`), zero/negative settlements (`409 BATCH_NON_POSITIVE_SETTLEMENT`), courier/currency mismatches (`409`), and over-allocations (`409`).
+  - Returns `provenanceClass`, `isSyntheticTest`, and `syntheticTestNotice` (when synthetic).
+  - Preserves untouched legacy `LEGACY_UNCLASSIFIED ↔ LEGACY_UNCLASSIFIED` allocations.
+- `GET /api/settlements/[id]` & `GET /api/settlements`:
+  - Eligible positive `SYNTHETIC_TEST` batches now report exact `awaitingConfirmationPoisha = reported − confirmed` (zero/negative remain `null`).
+  - Signed settlement variance (`expected − reported`) is never altered by receipt allocations.

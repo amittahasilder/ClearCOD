@@ -112,6 +112,8 @@ function mapReceiptAllocationStatus(error: ReceiptAllocationError): number {
     case "FORBIDDEN":
     case "MEMBERSHIP_SUSPENDED":
     case "TENANT_CONTEXT_INVALID":
+    case "SYNTHETIC_IMPORT_DISABLED":
+    case "SYNTHETIC_WORKSPACE_NOT_ALLOWED":
       return 403;
     case "RECEIPT_NOT_FOUND":
     case "BATCH_NOT_FOUND":
@@ -120,7 +122,9 @@ function mapReceiptAllocationStatus(error: ReceiptAllocationError): number {
     case "SYNTHETIC_RECEIPT_NOT_ALLOCATABLE":
     case "BATCH_NON_POSITIVE_SETTLEMENT":
     case "SYNTHETIC_SETTLEMENT_NOT_ALLOCATABLE":
+    case "SYNTHETIC_ALLOCATION_IMMUTABLE":
     case "COURIER_MISMATCH":
+    case "CURRENCY_MISMATCH":
     case "DUPLICATE_ACTIVE_ALLOCATION":
     case "IDEMPOTENCY_KEY_CONFLICT":
     case "RECEIPT_OVER_ALLOCATION":

@@ -125,3 +125,12 @@ Enforced inside PostgreSQL (`public.app_manage_organization_member`) under trans
 | `clearcod_receipt_definer` | `NOLOGIN` | Owns 2 provenance/isolation triggers (`enforce_receipt_provenance_immutability`, `enforce_synthetic_receipt_not_allocatable`) and 1 gateway (`app_create_synthetic_receipt`) restricted to `OWNER`/`ADMIN`/`FINANCE`, enforcing active courier checks, case-insensitive reference uniqueness, actor-bound idempotency, and atomic audit logging. `NOSUPERUSER`, `NOBYPASSRLS`. |
 
 All `SECURITY DEFINER` functions declare `SET search_path = pg_catalog, pg_temp`, use static parameterized SQL (zero dynamic `EXECUTE`), and have `REVOKE ALL ON FUNCTION ... FROM PUBLIC` and `FROM clearcod_auth`.
+
+
+## Step 10C — Payment Reconciliation RBAC Boundaries
+- `/dashboard/payment-reconciliation` and `GET /api/receipt-allocations`:
+  - Allowed: `OWNER`, `ADMIN`, `FINANCE`, `VIEWER` (`VIEWER` is strictly read-only with allocation controls hidden).
+  - Denied: `OPERATIONS` (`403` / Access Restricted), suspended, unverified, and unauthenticated callers.
+- `POST /api/receipt-allocations` (both synthetic and legacy):
+  - Allowed: `OWNER`, `ADMIN`, `FINANCE` only (re-verified live inside PostgreSQL under `pg_advisory_xact_lock_shared('clearcod:org-team:<org>')`).
+  - Denied: `VIEWER`, `OPERATIONS`, suspended, unverified, and unauthenticated callers (`401`/`403`).

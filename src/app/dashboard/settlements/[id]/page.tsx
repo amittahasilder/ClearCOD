@@ -7,6 +7,8 @@ import { DashboardShell } from "@/components/dashboard/dashboard-shell";
 import { WorkspaceSelectorScreen } from "@/components/dashboard/workspace-selector-screen";
 import { SettlementDetailPanel } from "@/components/settlements/settlement-detail-panel";
 import { isValidUuid } from "@/lib/organizations/validation";
+import { roleHasPermission } from "@/lib/rbac/permissions";
+import { resolveServerSyntheticImportPolicy } from "@/server/services/import-preview-policy";
 import { resolveProtectedDashboardContext } from "@/server/services/dashboard-page-context";
 import {
   getSettlementBatchDetail,
@@ -99,9 +101,16 @@ export default async function SettlementDetailPage({
     );
   }
 
+  const canAllocate =
+    roleHasPermission(resolved.shell.role, "receipts:allocate") &&
+    resolveServerSyntheticImportPolicy(resolved.shell.organizationId).allowed;
+
   return (
     <DashboardShell {...resolved.shell} activeNav="settlements">
-      <SettlementDetailPanel settlement={settlement} />
+      <SettlementDetailPanel
+        settlement={settlement}
+        canAllocate={canAllocate}
+      />
     </DashboardShell>
   );
 }

@@ -827,6 +827,9 @@ export const receiptAllocations = pgTable(
     allocatedPoisha: bigint("allocated_poisha", { mode: "bigint" }).notNull(),
     allocatedByUserId: uuid("allocated_by_user_id").notNull(),
     status: text("status").notNull().default("ACTIVE"),
+    provenanceClass: text("provenance_class")
+      .notNull()
+      .default("LEGACY_UNCLASSIFIED"),
     idempotencyKey: text("idempotency_key"),
     idempotencyPayloadHash: text("idempotency_payload_hash"),
     idempotencyResponse: jsonb("idempotency_response"),

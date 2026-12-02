@@ -75,3 +75,10 @@ ClearCOD eliminates this hazard completely by **physically incrementing `row_ver
 ### 3.3 Retry Policy & Transaction Boundaries
 - **Lock & Statement Timeouts:** Every gateway transaction sets transaction-local `lock_timeout` (`5000ms` default) and `statement_timeout` (`10000ms` default) via parameterized `set_config(..., true)`.
 - **Bounded Retry (`withFinancialConcurrencyRetry`):** Automatically retries up to 3 times with jittered backoff **strictly** for transient PostgreSQL concurrency SQLSTATEs (`40001` serialization failure, `40P01` deadlock detected, `55P03` lock timeout). Business errors (`RECEIPT_OVER_ALLOCATION`, `BATCH_OVER_ALLOCATION`, `DUPLICATE_ACTIVE_ALLOCATION`, `FORBIDDEN`, `MEMBERSHIP_SUSPENDED`) are **never retried**.
+
+
+## Step 10C — Synthetic Allocation Provenance & Immutability Integrity
+- `public.receipt_allocations` now enforces `provenance_class` via two composite tenant foreign keys (`receipt_allocations_org_receipt_provenance_fk` and `receipt_allocations_org_batch_provenance_fk`), making mixed-provenance rows structurally impossible in PostgreSQL.
+- `enforce_synthetic_settlement_allocation_guard()` and `enforce_synthetic_receipt_allocation_guard()` block direct SQL inserts and mixed-provenance links unless executed inside `public.app_allocate_synthetic_receipt_to_batch(...)` (`clearcod.synthetic_alloc_gateway = '1'`).
+- `enforce_receipt_allocation_provenance_immutability()` freezes `SYNTHETIC_TEST` allocations against `UPDATE` (`SYNTHETIC_ALLOCATION_IMMUTABLE`).
+- `queryDashboardSummaryInTenantTx` strictly excludes `SYNTHETIC_TEST` settlements, receipts, and allocations (`ra.provenance_class <> 'SYNTHETIC_TEST'`).

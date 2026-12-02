@@ -92,12 +92,22 @@ export async function POST(request: Request): Promise<Response> {
     );
 
     const isReplay = result.idempotentReplay === true;
+    const provenanceClass = result.provenanceClass ?? "LEGACY_UNCLASSIFIED";
+    const isSyntheticTest = provenanceClass === "SYNTHETIC_TEST";
 
     return apiSuccess(
       {
         allocation: {
           allocationId: result.allocationId,
           auditLogId: result.auditLogId,
+          provenanceClass,
+          isSyntheticTest,
+          ...(isSyntheticTest
+            ? {
+                syntheticTestNotice:
+                  "Synthetic Test Payment Allocation — Not a Verified Bank Receipt. Isolated from real/legacy dashboard totals.",
+              }
+            : {}),
           allocatedPoisha: result.allocatedPoisha.toString(),
           allocatedBdt: formatExactBigIntPoishaToDecimal(result.allocatedPoisha),
           receiptTotalAllocatedPoisha:
