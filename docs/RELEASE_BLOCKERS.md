@@ -5,10 +5,10 @@ ClearCOD is **NOT YET APPROVED FOR REAL PRODUCTION FINANCIAL POSTING**. While th
 ---
 
 ## Blocker 1 — Unvalidated Real Courier Formats & Contractual Fee Rules (Financial Safety)
-- **Status:** Intentionally Blocked (Fail-Closed in Production)
-- **Details:** All current CSV imports, reconciliation runs, settlement batches, merchant receipts, and receipt allocations operate under `SYNTHETIC_TEST_V1` / development rules. Real courier statement schemas (e.g., Steadfast, Pathao, RedX, Paperfly) and contractual COD/delivery/return/weight fee schedules have not been formally verified against real merchant contracts.
+- **Status:** Intentionally Blocked (Fail-Closed in Production); **Step 13A Courier Research, Canonical Gap Analysis & Evidence Checklist Completed (`docs/COURIER_INTEGRATION_READINESS_REPORT.md`) — Awaiting Authorized Anonymized Merchant Evidence**
+- **Details:** Step 13A evaluated Pathao Courier, Steadfast Courier, REDX, and Paperfly from official/public documentation. Across all four couriers, line-by-line COD settlement CSV/Excel column schemas and merchant-specific contractual fee schedules are gated behind authenticated merchant dashboards and remain **`UNVERIFIED`**. All four adapters (`PATHAO_SETTLEMENT`, `STEADFAST_SETTLEMENT`, `REDX_SETTLEMENT`, `PAPERFLY_SETTLEMENT`) remain `NOT_VALIDATED`, and all current workflows operate strictly under synthetic/development rules.
 - **Safeguard in Place:** Both `evaluateSyntheticImportPolicy` (`SYNTHETIC_IMPORT_DISABLED_IN_PRODUCTION`) and `evaluateLegacyAllocationReleasePolicy` (`LEGACY_ALLOCATION_DISABLED_IN_PRODUCTION`) fail closed with HTTP `403` when `NODE_ENV=production`. Zero database rows have `eligible_for_real_* = true`.
-- **Exit Criteria:** Signed-off courier adapters, validated contractual fee engine, and end-to-end financial reconciliation sign-off on real anonymized merchant statements.
+- **Exit Criteria:** Project owner provides authorized, anonymized merchant evidence per [`docs/REAL_COURIER_EVIDENCE_CHECKLIST.md`](./REAL_COURIER_EVIDENCE_CHECKLIST.md), followed by validated real courier adapter implementation, independent contractual fee engine, and end-to-end financial sign-off (Step 13B+).
 
 ## Blocker 2 — Production Database Credential Rotation & Secret Management
 - **Status:** Pending Production Ops Verification
