@@ -39,7 +39,7 @@ This checklist MUST be verified and signed off before any production deployment.
 
 ## 5. Operations, Backups & Observability
 - [x] Lightweight health probes (`GET /api/health/live`, `GET /api/health/ready`), sanitized structured diagnostic logging, low-cardinality metrics hooks, and bounded PostgreSQL pool timeouts (`15s`) implemented and verified (Step 12C.1).
-- [x] Backup & Disaster Recovery architecture, runbook, security policy, isolated PITR drill plan, and `npm.cmd run dr:verify` verification script prepared (Step 12C.2A).
-- [ ] **Automated Backups & Live PITR Restore Drill (PENDING — Step 12C.2B):** Execute isolated Neon PITR restore drill (`clearcod-dr-source` -> `clearcod-dr-recovery`) to measure real RTO/RPO, and provision automated encrypted offsite logical backups.
+- [x] Isolated Neon PITR restore drill executed and verified PASS (`clearcod-dr-source` -> `clearcod-dr-recovery-v2`, 13/13 checks PASS, `docs/PITR_RESTORE_DRILL_REPORT.md`, Step 12C.2B).
+- [ ] **Production Offsite Encrypted Logical Backups (PENDING):** Provision automated daily encrypted `pg_dump` backups to WORM offsite object storage and configure production Neon Launch/Scale PITR retention.
 - [ ] **Hosted Monitoring & External Alerting (PENDING):** Connect structured logs and alert hooks to a hosted production sink with 5xx/429/503/dependency-failure alerts.
 - [ ] **CI Dependency & Secret Scanning:** Enable automated `npm audit`, secret scanning, and `test:security-hardening` in CI/CD before production release.

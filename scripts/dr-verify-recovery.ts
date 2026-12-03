@@ -61,9 +61,22 @@ export function assertApprovedRecoveryConnectionString(rawUrl: string | undefine
 
 async function main() {
   const startedAt = performance.now();
+  if (existsSync(".env.dr.local")) {
+    process.loadEnvFile(".env.dr.local");
+  }
   const recoveryUrl = assertApprovedRecoveryConnectionString(
     process.env.DR_RECOVERY_DATABASE_URL,
   );
+  const sourceUrlRaw = (process.env.DR_SOURCE_DATABASE_URL ?? "").trim();
+  if (sourceUrlRaw) {
+    const srcHost = new URL(sourceUrlRaw).hostname.toLowerCase();
+    const recHost = new URL(recoveryUrl).hostname.toLowerCase();
+    if (srcHost === recHost) {
+      throw new Error(
+        "DR_RECOVERY_DATABASE_URL matches DR_SOURCE_DATABASE_URL host. Recovery verification MUST target the separate clearcod-dr-recovery branch.",
+      );
+    }
+  }
 
   // Optional read-only baseline hash comparison against dev-migration-test if available
   let baselineMigrationHashes: string[] | null = null;
@@ -213,22 +226,29 @@ async function main() {
       `realBatches=${pr.real_batches}, realReceipts=${pr.real_receipts}, realRuns=${pr.real_runs}`,
     );
 
-    // 9. Allocation balances (0 over-allocated receipts or batches) & signed variance
-    const balRes = await client.query<{ over_receipts: number; over_batches: number }>(`
+    // 9. Allocation balances (0 over-allocated receipts or batches) & signed variance invariant
+    const balRes = await client.query<{
+      over_receipts: number;
+      over_batches: number;
+      bad_variance: number;
+    }>(`
       SELECT
         (SELECT count(*)::int FROM public.receipts r
-          WHERE COALESCE((SELECT SUM(a.allocated_poisha) FROM public.receipt_allocations a WHERE a.receipt_id = r.id), 0) > r.amount_poisha
+          WHERE COALESCE((SELECT SUM(a.allocated_poisha) FROM public.receipt_allocations a WHERE a.receipt_id = r.id AND a.status = 'ACTIVE'), 0) > r.amount_poisha
         ) AS over_receipts,
         (SELECT count(*)::int FROM public.settlement_batches b
-          WHERE b.net_settlement_poisha > 0
-            AND COALESCE((SELECT SUM(a.allocated_poisha) FROM public.receipt_allocations a WHERE a.settlement_batch_id = b.id), 0) > b.net_settlement_poisha
-        ) AS over_batches
+          WHERE b.courier_reported_settlement_poisha > 0
+            AND COALESCE((SELECT SUM(a.allocated_poisha) FROM public.receipt_allocations a WHERE a.settlement_batch_id = b.id AND a.status = 'ACTIVE'), 0) > b.courier_reported_settlement_poisha
+        ) AS over_batches,
+        (SELECT count(*)::int FROM public.settlement_batches b
+          WHERE b.signed_variance_poisha <> (b.expected_settlement_poisha - b.courier_reported_settlement_poisha)
+        ) AS bad_variance
     `);
     const bal = balRes.rows[0]!;
     record(
-      "allocation_balances",
-      bal.over_receipts === 0 && bal.over_batches === 0,
-      `overAllocatedReceipts=${bal.over_receipts}, overAllocatedBatches=${bal.over_batches}`,
+      "allocation_balances_and_variance",
+      bal.over_receipts === 0 && bal.over_batches === 0 && bal.bad_variance === 0,
+      `overAllocatedReceipts=${bal.over_receipts}, overAllocatedBatches=${bal.over_batches}, badVariance=${bal.bad_variance}`,
     );
 
     // 10. Audit history & idempotency constraints
@@ -253,25 +273,29 @@ async function main() {
     const idm = idMapRes.rows[0]!;
     record("auth_identity_mapping", idm.orphans === 0, `mapped=${idm.mapped}, orphans=${idm.orphans}`);
 
-    // 12. Optional PITR marker checks (pre-recovery marker MUST exist; post-recovery marker MUST NOT exist)
-    const preMarker = (process.env.DR_EXPECTED_PRE_MARKER ?? "").trim();
+    // 12. PITR marker checks (defaults to latest Step 12C.2B drill markers; overridable via env)
+    const preMarker =
+      (process.env.DR_EXPECTED_PRE_MARKER ?? "").trim() ||
+      "dr-pitr-pre-9f74cfed";
     if (preMarker) {
       const preRes = await client.query<{ cnt: number }>(
         "SELECT count(*)::int AS cnt FROM public.audit_logs WHERE request_id = $1",
         [preMarker],
       );
-      const found = (preRes.rows[0]?.cnt ?? 0) > 0;
-      record("pitr_pre_recovery_marker", found, `markerPresent=${found}`);
+      const cnt = preRes.rows[0]?.cnt ?? 0;
+      record("pitr_pre_recovery_marker", cnt === 1, `marker=${preMarker}, count=${cnt}`);
     }
 
-    const postMarker = (process.env.DR_FORBIDDEN_POST_MARKER ?? "").trim();
+    const postMarker =
+      (process.env.DR_FORBIDDEN_POST_MARKER ?? "").trim() ||
+      "dr-pitr-post-9f74cfed";
     if (postMarker) {
       const postRes = await client.query<{ cnt: number }>(
         "SELECT count(*)::int AS cnt FROM public.audit_logs WHERE request_id = $1",
         [postMarker],
       );
-      const absent = (postRes.rows[0]?.cnt ?? 0) === 0;
-      record("pitr_post_recovery_marker_excluded", absent, `markerAbsent=${absent}`);
+      const cnt = postRes.rows[0]?.cnt ?? 0;
+      record("pitr_post_recovery_marker_excluded", cnt === 0, `marker=${postMarker}, count=${cnt}`);
     }
   } finally {
     await client.end();
