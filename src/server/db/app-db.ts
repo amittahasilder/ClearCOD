@@ -6,7 +6,14 @@ import { logStructuredEvent } from "@/server/observability/logger";
 import { recordDependencyFailure } from "@/server/observability/metrics";
 
 const DISALLOWED_SSL_MODES = new Set(["disable", "allow", "prefer"]);
-const FORBIDDEN_PROD_PREFIX = "ep-billowing-glade";
+const DEFAULT_FORBIDDEN_PROD_PREFIX = "ep-billowing-glade";
+
+function getForbiddenProdPrefix(): string {
+  return (
+    (process.env.CLEARCOD_FORBIDDEN_PROD_HOST_PREFIX ?? "").trim().toLowerCase() ||
+    DEFAULT_FORBIDDEN_PROD_PREFIX
+  );
+}
 
 const globalForAppDb = globalThis as unknown as {
   __clearcodAppPool?: Pool;
@@ -31,9 +38,11 @@ function buildVerifiedAppConnectionString(): string {
     throw new Error("DATABASE_URL must use postgresql:// or postgres://.");
   }
 
+  const forbiddenProdPrefix = getForbiddenProdPrefix();
   if (
     process.env.NODE_ENV !== "production" &&
-    parsed.hostname.startsWith(FORBIDDEN_PROD_PREFIX)
+    forbiddenProdPrefix &&
+    parsed.hostname.toLowerCase().startsWith(forbiddenProdPrefix)
   ) {
     throw new Error(
       "Refusing to connect application runtime to the production database endpoint in development mode.",

@@ -10,7 +10,14 @@ import { recordDependencyFailure } from "@/server/observability/metrics";
 type AuthDbInstance = NodePgDatabase<typeof betterAuthDrizzleSchema>;
 
 const DISALLOWED_SSL_MODES = new Set(["disable", "allow", "prefer"]);
-const FORBIDDEN_PROD_PREFIX = "ep-billowing-glade";
+const DEFAULT_FORBIDDEN_PROD_PREFIX = "ep-billowing-glade";
+
+function getForbiddenProdPrefix(): string {
+  return (
+    (process.env.CLEARCOD_FORBIDDEN_PROD_HOST_PREFIX ?? "").trim().toLowerCase() ||
+    DEFAULT_FORBIDDEN_PROD_PREFIX
+  );
+}
 
 const globalForAuthDb = globalThis as unknown as {
   __clearcodAuthPool?: Pool;
@@ -36,9 +43,11 @@ function buildVerifiedAuthConnectionString(): string {
     throw new Error("AUTH_DATABASE_URL must use postgresql:// or postgres://.");
   }
 
+  const forbiddenProdPrefix = getForbiddenProdPrefix();
   if (
     process.env.NODE_ENV !== "production" &&
-    parsed.hostname.startsWith(FORBIDDEN_PROD_PREFIX)
+    forbiddenProdPrefix &&
+    parsed.hostname.toLowerCase().startsWith(forbiddenProdPrefix)
   ) {
     throw new Error(
       "Refusing to connect authentication runtime to the production database endpoint in development mode.",
