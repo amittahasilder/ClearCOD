@@ -1,5 +1,9 @@
 # ClearCOD — Cash-on-Delivery (COD) Financial Reconciliation Platform
 
+- **Live Synthetic Demo (Vercel):** https://clearcod.vercel.app (Interactive Sandbox: https://clearcod.vercel.app/demo/)
+- **Author & GitHub Profile:** [@amittahasilder](https://github.com/amittahasilder)
+- **Repository:** https://github.com/amittahasilder/ClearCOD
+
 > **Portfolio Prototype Notice:** ClearCOD is a full-stack fintech engineering portfolio project and functional **synthetic-data SaaS prototype** built to demonstrate defense-in-depth PostgreSQL security, exact integer-poisha financial reconciliation, multi-tenant RBAC, distributed rate limiting, observability, and disaster recovery engineering. Real Bangladesh courier integrations, commercial deployment, and real financial posting are intentionally disabled (fail-closed in production) and deferred to a future SaaS launch.
 
 ---

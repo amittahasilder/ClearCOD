@@ -67,3 +67,4 @@ next-env.d.ts
 # static public demo deployment output
 /.netlify-demo-out/
 /.netlify-demo-stage/
+/.vercel-static-src/

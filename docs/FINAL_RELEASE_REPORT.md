@@ -2,6 +2,8 @@
 
 - **Release Version:** `1.0.0`
 - **Final Release Gate Date:** 2026-12-05
+- **Verified Live Public Synthetic Demo:** https://clearcod.vercel.app (Sandbox: https://clearcod.vercel.app/demo/)
+- **Public GitHub Repository:** https://github.com/amittahasilder/ClearCOD
 - **Distribution Package:** `dist/clearcod-v1.0.0.zip` (generated reproducibly by `npm.cmd run release:package`, excluded from Git)
 - **Package SHA-256 Checksum:** *(recorded in Section 6 & `dist/clearcod-v1.0.0.zip.sha256`)*
 - **Release Classification:** **Commercial SaaS Starter Kit & Synthetic-Data FinTech Prototype — FINAL RELEASE GATE PASSED (Subject to Explicit `PENDING` Owner Items)**
