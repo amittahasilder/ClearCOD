@@ -1,4 +1,4 @@
-# ClearCOD — Courier & Shipment Management Test & Security Report (Step 07D)
+﻿# ClearCOD â€” Courier & Shipment Management Test & Security Report (Step 07D)
 
 **Date:** 2026-11-30  
 **Target Database:** Isolated Neon development branch `dev-migration-test` (`ep-young-thunder-bi5ywtn5`, PostgreSQL `18.7 (3190d2f)`, `TLSv1.3 verify-full`)  
@@ -10,11 +10,11 @@
 ## 1. Review of Step 07C Adjusted Test Assertions
 
 All 5 test adjustments from Step 07C were inspected prior to Step 07D:
-1. `ORD-2` (`GET /api/orders/[id]`): Updated to assert read-only `FINANCE` receives `canEditOrder: false, canEditFinancialFields: false, canCancel: false` and added an `OPERATIONS` positive control (`true, true, true`) — **strengthened** security coverage.
-2. `ORD-3` (`POST /api/orders/[id]/cancel`): Matched actual `{ data: { cancellation: { ... } } }` envelope — zero security weakening.
-3. `ORD-6` (SSR read-only gating on `/dashboard/orders/new` & `/edit`): Asserted HTML contains `Access Restricted` and excludes create/edit form controls — confirms strict server-side role gating.
-4. `ORD-7` (Rollback audit check): Queried `public.audit_logs` by exact `id` and `entity_id` — **strengthened** precision.
-5. `ORD-8` (`orders_no_delete_trg`): Matched exact PostgreSQL exception `FINANCIAL_DELETE_FORBIDDEN` — zero weakening.
+1. `ORD-2` (`GET /api/orders/[id]`): Updated to assert read-only `FINANCE` receives `canEditOrder: false, canEditFinancialFields: false, canCancel: false` and added an `OPERATIONS` positive control (`true, true, true`) â€” **strengthened** security coverage.
+2. `ORD-3` (`POST /api/orders/[id]/cancel`): Matched actual `{ data: { cancellation: { ... } } }` envelope â€” zero security weakening.
+3. `ORD-6` (SSR read-only gating on `/dashboard/orders/new` & `/edit`): Asserted HTML contains `Access Restricted` and excludes create/edit form controls â€” confirms strict server-side role gating.
+4. `ORD-7` (Rollback audit check): Queried `public.audit_logs` by exact `id` and `entity_id` â€” **strengthened** precision.
+5. `ORD-8` (`orders_no_delete_trg`): Matched exact PostgreSQL exception `FINANCIAL_DELETE_FORBIDDEN` â€” zero weakening.
 
 ---
 
@@ -29,7 +29,7 @@ All 5 test adjustments from Step 07C were inspected prior to Step 07D:
 | `npm.cmd run test:rbac` (Step 06D Team & RBAC) | 8 | 0 | 0 | **PASS** |
 | `npm.cmd run test:organization` (Step 06C Org Onboarding) | 9 | 0 | 0 | **PASS** |
 | `npm.cmd run test:identity` (Step 06B.2 Identity Mapping) | 10 | 0 | 0 | **PASS** |
-| `npm.cmd run test:auth` (Step 06A–06B.1 Auth & Email Verification) | 18 | 0 | 0 | **PASS** |
+| `npm.cmd run test:auth` (Step 06Aâ€“06B.1 Auth & Email Verification) | 18 | 0 | 0 | **PASS** |
 | `npm.cmd run test:integration` (Step 05B.4B RLS & Concurrency) | 13 | 0 | 0 | **PASS** |
 | `npm.cmd test` (Offline unit + SQL static security) | 31 | 0 | 0 | **PASS** |
 | `npm.cmd run db:verify-role` (Negative privilege checks) | 10 | 0 | 0 | **PASS** |
@@ -62,7 +62,7 @@ All 5 test adjustments from Step 07C were inspected prior to Step 07D:
 
 An isolated browser QA run was attempted via the `browser` subagent against `http://127.0.0.1:3001` without altering personal Chrome security settings. It was blocked by the workstation environment:
 
-> **Actual Blocker:** `Could not connect to Chrome... ENOENT: no such file or directory, open 'C:\Users\Nahi\AppData\Local\Google\Chrome\User Data\DevToolsActivePort'`
+> **Actual Blocker:** `Could not connect to Chrome... ENOENT: no such file or directory, open '<LOCAL_USER_PROFILE>\AppData\Local\Google\Chrome\User Data\DevToolsActivePort'`
 
 SSR HTML rendering and role gating for `/dashboard/couriers`, `/dashboard/shipments`, and `/dashboard/shipments/new` were verified live over HTTP in `SHIP-7`.
 

@@ -1,13 +1,23 @@
 # ClearCOD v1.0.0 — Customization & Extension Guide
 
-## 1. White-Label Branding & Theme
+## 1. White-Label Branding, Theme & Default Language
 - **Environment-Based Brand Config (`src/lib/config/brand.ts`):**
-  Set optional `NEXT_PUBLIC_APP_NAME`, `NEXT_PUBLIC_APP_TAGLINE`, and `NEXT_PUBLIC_SUPPORT_EMAIL` in `.env.local` to customize application identity without editing core logic.
-- **Design System & Colors (`src/app/globals.css`):**
-  - Primary Deep Navy: `#0B1B34`
-  - Primary Blue Accent: `#1D4ED8`
-  - Typography: `Geist` & `Geist Mono` loaded via `next/font/google` in `src/app/layout.tsx` (SIL Open Font License 1.1).
-  - Update CSS custom properties in `src/app/globals.css` to re-theme the entire landing page, demo, auth flows, and dashboard consistently.
+  Customize application identity without modifying core business or security code by setting optional `NEXT_PUBLIC_*` variables in `.env.local`:
+  - `NEXT_PUBLIC_APP_NAME` (default: `ClearCOD`)
+  - `NEXT_PUBLIC_APP_TAGLINE` (default: `Courier COD Settlement Reconciliation`)
+  - `NEXT_PUBLIC_SUPPORT_EMAIL` (default: `support@example.com`)
+  - `NEXT_PUBLIC_LOGO_URL` (optional relative `/logo.png` or `https://` logo image; falls back to built-in SVG mark)
+  - `NEXT_PUBLIC_FAVICON_URL` (optional relative or `https://` favicon URL)
+  - `NEXT_PUBLIC_DEFAULT_THEME` (`light`, `dark`, or `system` — default: `system`)
+  - `NEXT_PUBLIC_DEFAULT_LOCALE` (`en`, `bn`, or `zh-CN` — default: `en`)
+  - `NEXT_PUBLIC_ACCENT_COLOR` (validated 6-digit hex color — default: `#1D4ED8`)
+- **Theme System (`src/lib/theme/config.ts` & `src/app/globals.css`):**
+  - Supports **Light**, **Dark**, and **System** modes with zero-flash pre-hydration initialization and `localStorage` persistence.
+  - Primary Deep Navy (`#0B1B34`) and Blue Accent (`#1D4ED8` / `#3B82F6` in dark mode) tokens live in `src/app/globals.css`.
+- **Internationalization (`src/lib/i18n/`):**
+  - Ships with **English (`en`)**, **Bengali (`bn`)**, and **Simplified Chinese (`zh-CN`)** using `Geist`, `Noto Sans Bengali`, and `Noto Sans SC` (all SIL OFL 1.1).
+  - To add a new language, add the locale code to `src/lib/i18n/config.ts`, create a typed dictionary implementing `TranslationDictionary` in `src/lib/i18n/dictionaries/`, and register it in `src/lib/i18n/index.ts`.
+  - Merchant-entered data, consignment IDs, database enums, and API machine-readable error codes are never translated.
 
 ## 2. Database Host Safety Guards
 - In `.env.local`, set `CLEARCOD_FORBIDDEN_PROD_HOST_PREFIX=<your-prod-db-host-prefix>` so development runtimes automatically refuse accidental connections to your production database (`src/server/db/app-db.ts` and `src/server/auth/auth-db.ts`).

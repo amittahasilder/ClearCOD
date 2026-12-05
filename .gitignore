@@ -63,3 +63,7 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# static public demo deployment output
+/.netlify-demo-out/
+/.netlify-demo-stage/

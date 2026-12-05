@@ -39,6 +39,6 @@
 ---
 
 ## 3. Fonts, Icons & Visual Assets
-- **Fonts:** `Geist` & `Geist Mono` loaded via `next/font/google` — licensed under **SIL Open Font License 1.1** (commercially permissive; no redistribution restriction on font usage in web apps).
+- **Fonts:** `Geist`, `Geist Mono`, `Noto Sans Bengali`, and `Noto Sans SC` loaded via `next/font/google` — all licensed under **SIL Open Font License 1.1** (commercially permissive and freely redistributable in web applications).
 - **Icons & Charts:** 100% custom inline SVG components authored in-repo (zero third-party stock images, zero unlicensed icon fonts).
 - **Screenshots (`docs/screenshots/`):** Original captures of the ClearCOD synthetic-data UI authored by the project owner.

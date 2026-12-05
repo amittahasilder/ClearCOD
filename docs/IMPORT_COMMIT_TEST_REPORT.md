@@ -1,6 +1,6 @@
-# ClearCOD — Atomic CSV Import Verification & Test Report (Step 08B.2)
+﻿# ClearCOD â€” Atomic CSV Import Verification & Test Report (Step 08B.2)
 
-**Milestone:** Step 08B.2 — Secure Atomic CSV Import, Durable Source Records & Import History  
+**Milestone:** Step 08B.2 â€” Secure Atomic CSV Import, Durable Source Records & Import History  
 **Target Environment:** Isolated Neon PostgreSQL `18.7 (3190d2f)` dev branch `dev-migration-test` (`ep-young-thunder-bi5ywtn5`, `ap-southeast-1.aws.neon.tech`, `TLSv1.3 verify-full`)  
 **Production Parent Branch (`ep-billowing-glade`):** **Untouched**
 
@@ -12,7 +12,7 @@
 | --- | --- | :---: | :---: | :---: | :---: | --- |
 | DB Connection & Role Separation | `npm.cmd run db:check` | **PASS** | 2 | 0 | 0 | `clearcod_app` (pooled) + `clearcod_owner` (direct), `TLSv1.3 verify-full` |
 | Negative App-Role Privilege Audit | `npm.cmd run db:verify-role` | **PASS** | 11 | 0 | 0 | `clearcod_app` SELECT-only on all 13 RLS tables (including `import_source_rows`), zero direct writes |
-| Schema, RLS & Migration Audit | `node scripts/db-verify-schema.ts` | **PASS** | 14 tables | 0 | 0 | 14 `public.*` tables, 13 `FORCE RLS`, 0 `CASCADE` FKs, 21 composite tenant FKs, 21 `BIGINT` cols, 19 migrations (`0000`–`0018`) |
+| Schema, RLS & Migration Audit | `node scripts/db-verify-schema.ts` | **PASS** | 14 tables | 0 | 0 | 14 `public.*` tables, 13 `FORCE RLS`, 0 `CASCADE` FKs, 21 composite tenant FKs, 21 `BIGINT` cols, 19 migrations (`0000`â€“`0018`) |
 | Role & Trigger Audit | `verify_roles_07c.ts` | **PASS** | 10 roles | 0 | 0 | 10 permanent roles (`clearcod_import_definer` added), **0 temporary roles**, 27 public triggers, 5 auth tables |
 | CSV Parser, Adversarial, Fuzz, Signing & Migration Unit Tests | `npm.cmd run test:csv` | **PASS** | 9 | 0 | 0 | Includes `CSV-8` (Step 08B.2 RBAC) & `CSV-9` (canonical event key, `null` vs `0` payload hash, HMAC-SHA256 / HKDF tokens, migrations `0017`/`0018` audit) |
 | Full Unit Test Suite (Offline) | `npm.cmd test` | **PASS** | 40 | 0 | 0 | Independent of live database access (includes all 9 `test:csv` tests) |
@@ -29,7 +29,7 @@
 | Orders Management Suite (07C) | `npm.cmd run test:orders` | **PASS** | 8 | 0 | 0 | Order lifecycle, optimistic locks, shipment/settlement guards |
 | Couriers & Shipments Suite (07D) | `npm.cmd run test:shipments` | **PASS** | 8 | 0 | 0 | Courier/shipment CRUD, status transitions, concurrency races |
 | CSV Import Preview Suite (08B.1) | `npm.cmd run test:import-preview` | **PASS** | 7 | 0 | 0 | Preview RBAC, allowlist, batched matching, zero-write guarantee |
-| **Atomic CSV Import Suite (08B.2)** | **`npm.cmd run test:import-commit`** | **PASS** | **9** | **0** | **0** | **`CMT-1`–`CMT-9`: 5-role RBAC, tamper-proof tokens, stale checks, all-or-nothing, legacy fail-closed, >MAX_SAFE_INTEGER, null vs zero, negative net, 3-layer dedupe, idempotent replay/conflict, concurrency races, rollback, immutability, history isolation** |
+| **Atomic CSV Import Suite (08B.2)** | **`npm.cmd run test:import-commit`** | **PASS** | **9** | **0** | **0** | **`CMT-1`â€“`CMT-9`: 5-role RBAC, tamper-proof tokens, stale checks, all-or-nothing, legacy fail-closed, >MAX_SAFE_INTEGER, null vs zero, negative net, 3-layer dedupe, idempotent replay/conflict, concurrency races, rollback, immutability, history isolation** |
 | **Automated Browser QA (Chrome DevTools MCP)** | `browser` subagent | **BLOCKED** | 0 | 0 | 0 (1 blocked) | Local Chrome `DevToolsActivePort` unavailable (see Section 3) |
 
 **Exact Verified Totals:**
@@ -40,7 +40,7 @@
 
 ---
 
-## 2. Step 08B.2 Live Security & Concurrency Coverage (`CMT-1`–`CMT-9`)
+## 2. Step 08B.2 Live Security & Concurrency Coverage (`CMT-1`â€“`CMT-9`)
 
 - **`CMT-1`:** All 5 RBAC roles on commit & history endpoints, unauthenticated (`401`), unverified, suspended (`403`), cross-origin CSRF (`403`), unsupported methods (`405`), unexpected spoofed fields (`normalizedRows` -> `400`), oversized `> 5 MiB` upload (`413`), and unapproved Org B rejection (`403 WORKSPACE_NOT_APPROVED_FOR_SYNTHETIC_IMPORT`).
 - **`CMT-2`:** Malformed token (`400`), tampered HMAC signature (`400`), expired 15-min token (`400 PREVIEW_TOKEN_EXPIRED`), cross-user reuse by `adminA` (`403 PREVIEW_TOKEN_CONTEXT_MISMATCH`), cross-org reuse by `ownerB` (`403`), and modified CSV file after preview (`400 PREVIEW_FILE_MISMATCH`).
@@ -60,8 +60,8 @@ Automated Chrome DevTools MCP verification against `http://127.0.0.1:3001` was b
 
 ```text
 Could not connect to Chrome. Check if Chrome is running and remote debugging is enabled by going to chrome://inspect/#remote-debugging.
-Cause: Could not find DevToolsActivePort for chrome at C:\Users\Nahi\AppData\Local\Google\Chrome\User Data\DevToolsActivePort
-Cause: ENOENT: no such file or directory, open 'C:\Users\Nahi\AppData\Local\Google\Chrome\User Data\DevToolsActivePort'
+Cause: Could not find DevToolsActivePort for chrome at <LOCAL_USER_PROFILE>\AppData\Local\Google\Chrome\User Data\DevToolsActivePort
+Cause: ENOENT: no such file or directory, open '<LOCAL_USER_PROFILE>\AppData\Local\Google\Chrome\User Data\DevToolsActivePort'
 ```
 
 **Manual Browser QA Checklist (local preview server at `http://127.0.0.1:3001`):**

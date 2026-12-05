@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState, type FormEvent } from "react";
 
+import { useAppPreferences } from "@/components/providers/app-providers";
 import { authClient } from "@/lib/auth/client";
 import {
   sanitizeInternalRedirect,
@@ -17,6 +18,7 @@ interface LoginFormProps {
 
 export function LoginForm({ nextPath }: LoginFormProps) {
   const router = useRouter();
+  const { t } = useAppPreferences();
   const searchParams = useSearchParams();
   const effectiveNextPath = nextPath ?? searchParams.get("next");
   const [email, setEmail] = useState("");
@@ -55,14 +57,14 @@ export function LoginForm({ nextPath }: LoginFormProps) {
         if (isUnverified) {
           setNeedsVerification(true);
           setFieldErrors({
-            form: "Please verify your email address before signing in.",
+            form: t.auth.unverifiedEmail,
           });
         } else {
           // Generic error response avoids account enumeration
           setFieldErrors({
             form: isRateLimited
-              ? "Too many login attempts. Please wait a moment and try again."
-              : "Invalid email or password.",
+              ? t.auth.tooManyAttempts
+              : t.auth.invalidCredentials,
           });
         }
         setSubmitting(false);
@@ -77,7 +79,7 @@ export function LoginForm({ nextPath }: LoginFormProps) {
       router.refresh();
     } catch {
       setFieldErrors({
-        form: "Unable to reach the authentication service. Please try again.",
+        form: t.auth.authServiceUnavailable,
       });
       setSubmitting(false);
     }
@@ -87,13 +89,13 @@ export function LoginForm({ nextPath }: LoginFormProps) {
     <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs sm:p-8">
       <div>
         <p className="text-xs font-semibold uppercase tracking-widest text-[#1D4ED8]">
-          ClearCOD Sign In
+          {t.auth.signInEyebrow}
         </p>
         <h1 className="mt-2 text-2xl font-semibold tracking-tight text-[#0B1B34]">
-          Sign in to your account
+          {t.auth.signInTitle}
         </h1>
         <p className="mt-2 text-sm text-slate-600">
-          Enter your credentials to view your verified authentication profile.
+          {t.auth.signInSubtitle}
         </p>
       </div>
 
@@ -113,7 +115,7 @@ export function LoginForm({ nextPath }: LoginFormProps) {
                 }
                 className="font-semibold underline"
               >
-                Resend verification email
+                {t.auth.resendVerification}
               </Link>
             </p>
           )}
@@ -126,7 +128,7 @@ export function LoginForm({ nextPath }: LoginFormProps) {
             htmlFor="login-email"
             className="block text-xs font-semibold uppercase tracking-wider text-slate-600"
           >
-            Email Address
+            {t.auth.emailLabel}
           </label>
           <input
             id="login-email"
@@ -164,13 +166,13 @@ export function LoginForm({ nextPath }: LoginFormProps) {
               htmlFor="login-password"
               className="block text-xs font-semibold uppercase tracking-wider text-slate-600"
             >
-              Password
+              {t.auth.passwordLabel}
             </label>
             <Link
               href="/forgot-password"
               className="text-xs font-medium text-[#1D4ED8] hover:underline focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
             >
-              Forgot password?
+              {t.auth.forgotPassword}
             </Link>
           </div>
           <div className="relative mt-1.5">
@@ -198,10 +200,10 @@ export function LoginForm({ nextPath }: LoginFormProps) {
               type="button"
               onClick={() => setShowPassword((prev) => !prev)}
               aria-pressed={showPassword}
-              aria-label={showPassword ? "Hide password" : "Show password"}
+              aria-label={showPassword ? t.common.hidePassword : t.common.showPassword}
               className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-[#0B1B34] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
             >
-              {showPassword ? "Hide" : "Show"}
+              {showPassword ? t.common.hide : t.common.show}
             </button>
           </div>
           {fieldErrors.password && (
@@ -220,17 +222,17 @@ export function LoginForm({ nextPath }: LoginFormProps) {
           disabled={submitting}
           className="inline-flex w-full items-center justify-center rounded-lg bg-[#1D4ED8] px-4 py-2.5 text-sm font-medium text-white shadow-xs transition-colors hover:bg-[#1E40AF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600"
         >
-          {submitting ? "Signing in..." : "Sign In"}
+          {submitting ? t.auth.signingInButton : t.auth.signInButton}
         </button>
       </form>
 
       <p className="mt-6 border-t border-slate-200 pt-5 text-center text-sm text-slate-600">
-        Need a local test account?{" "}
+        {t.auth.noAccount}{" "}
         <Link
           href="/register"
           className="font-medium text-[#1D4ED8] hover:underline focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
         >
-          Register
+          {t.auth.createAccount}
         </Link>
       </p>
     </div>

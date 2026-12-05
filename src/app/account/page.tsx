@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import { AuthShell } from "@/components/auth/auth-shell";
 import { LogoutButton } from "@/components/auth/logout-button";
 import { ProfileSetupCard } from "@/components/auth/profile-setup-card";
+import { PreferencesPanel } from "@/components/ui/preferences-controls";
 import { ROLE_LABELS } from "@/lib/organizations/validation";
 import {
   listAuthorizedOrganizations,
@@ -247,25 +248,19 @@ export default async function AccountPage() {
           </>
         )}
 
-        <div className="mt-6 rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs leading-5 text-slate-600">
-          <p className="font-semibold text-[#0B1B34]">
-            Milestone Scope Notice (Step 06D)
-          </p>
-          <p className="mt-1">
-            Team invitations, role-based access control, and multi-workspace
-            selection are active. Financial write workflows and courier API
-            integrations remain disabled until Step 07A.
-          </p>
-          <div className="mt-3 flex flex-wrap gap-4">
+        <PreferencesPanel />
+
+        <div className="mt-6 rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs leading-5 text-slate-600 dark:border-slate-800 dark:bg-[#0A1628] dark:text-slate-300">
+          <div className="flex flex-wrap gap-4">
             <Link
               href="/demo"
-              className="font-medium text-[#1D4ED8] hover:underline"
+              className="font-medium text-[#1D4ED8] hover:underline dark:text-blue-400"
             >
               Explore Synthetic Reconciliation Demo →
             </Link>
             <Link
               href="/forgot-password"
-              className="font-medium text-slate-700 hover:text-[#0B1B34] hover:underline"
+              className="font-medium text-slate-700 hover:text-[#0B1B34] hover:underline dark:text-slate-300 dark:hover:text-white"
             >
               Reset Password
             </Link>

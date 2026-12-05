@@ -11,6 +11,8 @@ const eslintConfig = defineConfig([
     ".next/**",
     "out/**",
     "build/**",
+    ".netlify-demo-out/**",
+    ".netlify-demo-stage/**",
     "next-env.d.ts",
   ]),
 ]);

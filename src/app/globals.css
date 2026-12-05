@@ -1,19 +1,35 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
   --background: #ffffff;
   --surface: #f8fafc;
+  --surface-elevated: #ffffff;
   --foreground: #0b1b34;
   --muted: #475569;
   --accent: #1d4ed8;
   --accent-hover: #1e40af;
   --border: #e2e8f0;
+  color-scheme: light;
+}
+
+.dark {
+  --background: #071122;
+  --surface: #0d1b30;
+  --surface-elevated: #11223d;
+  --foreground: #f1f5f9;
+  --muted: #94a3b8;
+  --accent: #3b82f6;
+  --accent-hover: #2563eb;
+  --border: #1e3354;
+  color-scheme: dark;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
+  --font-sans: var(--font-geist-sans), var(--font-noto-bengali), var(--font-noto-sc);
   --font-mono: var(--font-geist-mono);
 }
 
@@ -24,8 +40,170 @@ html {
 body {
   background-color: var(--background);
   color: var(--foreground);
-  font-family: var(--font-geist-sans), -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family:
+    var(--font-geist-sans),
+    var(--font-noto-bengali),
+    var(--font-noto-sc),
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    sans-serif;
   text-rendering: optimizeLegibility;
+}
+
+/*
+ * Global Dark Mode Surface, Typography, Border, Form, Table, and Badge Harmony.
+ * Ensures every existing enterprise card, table, form, modal, and chart adapts
+ * cleanly to Dark Mode while preserving ClearCOD's Deep Navy & Royal Blue identity.
+ */
+.dark body {
+  background-color: #071122;
+  color: #f1f5f9;
+}
+
+.dark .bg-white,
+.dark .bg-white\/95 {
+  background-color: #0d1b30 !important;
+}
+
+.dark .bg-slate-50,
+.dark .bg-slate-50\/70,
+.dark .bg-slate-50\/80,
+.dark .bg-slate-50\/90 {
+  background-color: #0a1628 !important;
+}
+
+.dark .bg-slate-100 {
+  background-color: #162947 !important;
+}
+
+.dark .bg-gradient-to-b {
+  background-image: linear-gradient(to bottom, #0d1b30, #071122) !important;
+}
+
+.dark .text-\[\#0B1B34\],
+.dark .text-slate-900,
+.dark .text-slate-800 {
+  color: #f1f5f9 !important;
+}
+
+.dark .text-slate-700 {
+  color: #e2e8f0 !important;
+}
+
+.dark .text-slate-600 {
+  color: #cbd5e1 !important;
+}
+
+.dark .text-slate-500 {
+  color: #94a3b8 !important;
+}
+
+.dark .text-\[\#1D4ED8\] {
+  color: #60a5fa !important;
+}
+
+.dark .border-slate-200,
+.dark .border-slate-200\/80,
+.dark .divide-slate-200 > :not(:last-child) {
+  border-color: #1e3354 !important;
+}
+
+.dark .border-slate-300 {
+  border-color: #2b466e !important;
+}
+
+.dark .border-slate-100 {
+  border-color: #162947 !important;
+}
+
+.dark .hover\:bg-slate-50:hover {
+  background-color: #142642 !important;
+}
+
+.dark .hover\:text-\[\#0B1B34\]:hover {
+  color: #ffffff !important;
+}
+
+/* Status & semantic surfaces in dark mode */
+.dark .bg-blue-50,
+.dark .bg-blue-50\/60 {
+  background-color: rgba(37, 99, 235, 0.16) !important;
+}
+
+.dark .border-blue-200 {
+  border-color: rgba(96, 165, 250, 0.35) !important;
+}
+
+.dark .bg-emerald-50,
+.dark .bg-emerald-50\/70 {
+  background-color: rgba(16, 185, 129, 0.14) !important;
+}
+
+.dark .border-emerald-200 {
+  border-color: rgba(52, 211, 153, 0.32) !important;
+}
+
+.dark .text-emerald-800,
+.dark .text-emerald-700 {
+  color: #6ee7b7 !important;
+}
+
+.dark .bg-amber-50,
+.dark .bg-amber-50\/70 {
+  background-color: rgba(245, 158, 11, 0.14) !important;
+}
+
+.dark .border-amber-200 {
+  border-color: rgba(251, 191, 36, 0.34) !important;
+}
+
+.dark .text-amber-900,
+.dark .text-amber-900\/80,
+.dark .text-amber-800 {
+  color: #fcd34d !important;
+}
+
+.dark .bg-red-50 {
+  background-color: rgba(239, 68, 68, 0.14) !important;
+}
+
+.dark .border-red-200 {
+  border-color: rgba(248, 113, 113, 0.34) !important;
+}
+
+.dark .text-red-800,
+.dark .text-red-700 {
+  color: #fca5a5 !important;
+}
+
+/* Form controls in dark mode */
+.dark input:not([type="checkbox"]):not([type="radio"]),
+.dark select,
+.dark textarea {
+  background-color: #091527;
+  color: #f1f5f9;
+  border-color: #2b466e;
+}
+
+.dark input::placeholder,
+.dark textarea::placeholder {
+  color: #64748b;
+}
+
+/* Preserve brand navy primary buttons and dark sidebar contrast */
+.dark .bg-\[\#0B1B34\] {
+  background-color: #091527 !important;
+}
+
+.dark .bg-\[\#1D4ED8\] {
+  background-color: #2563eb !important;
+  color: #ffffff !important;
+}
+
+.dark .bg-\[\#1D4ED8\]:hover,
+.dark .hover\:bg-\[\#1E40AF\]:hover {
+  background-color: #1d4ed8 !important;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -6,7 +6,7 @@
 
 ## 1. Product Title & Tagline
 - **Title:** **ClearCOD v1.0.0 — Multi-Tenant COD Financial Reconciliation SaaS Starter Kit (Next.js 16 + PostgreSQL RLS + Better Auth)**
-- **Subtitle:** A security-first, audit-ready full-stack fintech codebase with exact integer-poisha accounting, 5-role RBAC, PostgreSQL `FORCE RLS` & `SECURITY DEFINER` gateways, Upstash Redis rate limiting, Resend email infrastructure, and Neon PITR disaster recovery scripts.
+- **Subtitle:** A security-first, audit-ready full-stack fintech codebase with **Light/Dark/System themes**, **3 built-in languages (`English`, `বাংলা`, `简体中文`)**, **`Ctrl+K` Command Palette & tenant-safe global search**, white-label branding, exact integer-poisha accounting, 5-role RBAC, PostgreSQL `FORCE RLS` & `SECURITY DEFINER` gateways, Upstash Redis rate limiting, Resend email infrastructure, and Neon PITR disaster recovery scripts.
 
 ---
 
@@ -40,4 +40,4 @@ Building a multi-tenant financial SaaS from scratch is deceptively hard: floatin
 - **Q: What databases are supported?**
   **A:** Standard PostgreSQL 16–18 (tested on Neon Serverless PostgreSQL 18.7 with TLS 1.3 `verify-full`).
 - **Q: Are automated tests included?**
-  **A:** Yes — 57 offline unit/mock tests, 20 core live integration suites (165 tests), plus live Upstash, Resend dev, and Neon PITR verification scripts.
+  **A:** Yes — 61 offline unit/mock tests (including theme, i18n, and RBAC search tests), 20 core live integration suites (165 tests), plus live Upstash, Resend dev, Neon PITR, and headless Chrome CDP Browser QA verification.

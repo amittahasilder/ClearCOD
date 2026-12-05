@@ -1,7 +1,7 @@
-# ClearCOD — Step 04B Frontend QA Report
+﻿# ClearCOD â€” Step 04B Frontend QA Report
 
 - **Project:** ClearCOD
-- **Workspace:** `C:\Naruto\BEST_FULL_STCAK_PROJECT\clearcod`
+- **Workspace:** `<PROJECT_ROOT>`
 - **Date:** 2026-11-28
 - **Routes Audited:** `/` (Landing Page), `/demo` (Interactive Reconciliation Dashboard)
 - **Live Dev Server URL:** `http://localhost:3001` (`/` and `/demo`; port `3000` was occupied by another process `3508`, so Next.js bound to `3001`)
@@ -59,7 +59,7 @@ Started `npm.cmd run dev` (bound to `http://localhost:3001`) and attempted autom
 
 ## 4. Passed Checks
 
-- **`npm.cmd test` (PASS — 8/8 tests, 0 failures, 0 warnings, 135ms):**
+- **`npm.cmd test` (PASS â€” 8/8 tests, 0 failures, 0 warnings, 135ms):**
   - Initial integer poisha financial totals verified:
     - Total COD Collected: `BDT 3,000` (`300,000` poisha)
     - Total Delivery Charges: `BDT 140` (`14,000` poisha)
@@ -76,10 +76,10 @@ Started `npm.cmd run dev` (bound to `http://localhost:3001`) and attempted autom
   - Reset restores 3 shipments and 1 initial receipt (`BDT 1,800`) cleanly with no duplicates across repeated resets.
   - Shipment status filtering (`All`, `Delivered`, `Returned`) and case-insensitive search.
   - CSV export consistency with domain totals (initial and post-receipt) and formula-injection sanitization (`=`, `+`, `-`, `@`, `\t`, `\n`, `\u00A0`, leading spaces, RFC-4180 quotes/commas).
-- **`npm.cmd run lint` (PASS — exit code `0`, 0 errors, 0 warnings).**
-- **`npx.cmd tsc --noEmit` (PASS — exit code `0`, 0 TypeScript errors).**
-- **`npm.cmd run build` (PASS — exit code `0`, Turbopack compiled in `1212ms`, TypeScript passed in `2.7s`, static prerender succeeded for `/`, `/_not-found`, and `/demo`).**
-- **`npm.cmd run dev` (RUNNING — ready in `451ms` on `http://localhost:3001`).**
+- **`npm.cmd run lint` (PASS â€” exit code `0`, 0 errors, 0 warnings).**
+- **`npx.cmd tsc --noEmit` (PASS â€” exit code `0`, 0 TypeScript errors).**
+- **`npm.cmd run build` (PASS â€” exit code `0`, Turbopack compiled in `1212ms`, TypeScript passed in `2.7s`, static prerender succeeded for `/`, `/_not-found`, and `/demo`).**
+- **`npm.cmd run dev` (RUNNING â€” ready in `451ms` on `http://localhost:3001`).**
 
 ---
 
@@ -94,7 +94,7 @@ Started `npm.cmd run dev` (bound to `http://localhost:3001`) and attempted autom
 
 Because automated browser access via Chrome DevTools failed with:
 ```text
-ENOENT: no such file or directory, open 'C:\Users\Nahi\AppData\Local\Google\Chrome\User Data\DevToolsActivePort'
+ENOENT: no such file or directory, open '<LOCAL_USER_PROFILE>\AppData\Local\Google\Chrome\User Data\DevToolsActivePort'
 ```
 the following checks are **unverified** by automation and must be confirmed manually in a real browser:
 

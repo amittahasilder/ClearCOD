@@ -5,6 +5,13 @@ import { useEffect, useRef, useState } from "react";
 
 import { AddReceiptForm } from "@/components/demo/add-receipt-form";
 import { SettlementComparisonChart } from "@/components/demo/settlement-comparison-chart";
+import { useAppPreferences } from "@/components/providers/app-providers";
+import { BrandLogo } from "@/components/ui/brand-logo";
+import {
+  LanguageSelector,
+  ThemeToggle,
+} from "@/components/ui/preferences-controls";
+import { formatLocaleBdtFromPoisha } from "@/lib/i18n";
 import {
   calculateReconciliationSummary,
   calculateShipmentNetPoisha,
@@ -23,15 +30,6 @@ import {
   resetDemoState,
 } from "@/lib/reconciliation/validation.ts";
 
-const SIDEBAR_SECTIONS = [
-  { label: "Overview", href: "#overview" },
-  { label: "Comparison", href: "#comparison" },
-  { label: "Shipments", href: "#shipments" },
-  { label: "Variance Details", href: "#variance" },
-  { label: "Receipt History", href: "#receipts" },
-  { label: "Add Receipt", href: "#add-receipt" },
-] as const;
-
 const SHIPMENT_FILTERS: readonly ShipmentFilterStatus[] = [
   "All",
   "Delivered",
@@ -39,6 +37,7 @@ const SHIPMENT_FILTERS: readonly ShipmentFilterStatus[] = [
 ];
 
 export function DemoDashboard() {
+  const { locale, t, toast, confirm } = useAppPreferences();
   const [demoState, setDemoState] = useState<DemoDashboardState>(() =>
     createInitialDemoState(),
   );
@@ -49,6 +48,15 @@ export function DemoDashboard() {
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
   const [formResetKey, setFormResetKey] = useState(0);
   const mobileNavButtonRef = useRef<HTMLButtonElement>(null);
+
+  const sidebarSections = [
+    { label: t.demo.sectionOverview, href: "#overview" },
+    { label: t.demo.sectionComparison, href: "#comparison" },
+    { label: t.demo.sectionShipments, href: "#shipments" },
+    { label: t.demo.sectionVariance, href: "#variance" },
+    { label: t.demo.sectionReceipts, href: "#receipts" },
+    { label: t.demo.sectionAddReceipt, href: "#add-receipt" },
+  ] as const;
 
   useEffect(() => {
     if (!mobileNavOpen) {
@@ -88,22 +96,35 @@ export function DemoDashboard() {
     }
 
     setDemoState(result.nextState);
-    setFeedbackMessage(
-      `Recorded simulated receipt ${result.receipt.reference} for ${formatPoishaAsBdt(
-        result.receipt.amountPoisha,
-      )}.`,
+    const formattedAmount = formatLocaleBdtFromPoisha(
+      result.receipt.amountPoisha,
+      locale,
     );
+    setFeedbackMessage(
+      `${t.demo.receiptRecordedToast} (${result.receipt.reference} — ${formattedAmount})`,
+    );
+    toast(t.demo.receiptRecordedToast, "success");
     return { ok: true };
   }
 
-  function handleResetDemo() {
+  async function handleResetDemo() {
+    const accepted = await confirm({
+      title: t.demo.resetConfirmTitle,
+      description: t.demo.resetConfirmBody,
+      confirmLabel: t.demo.resetConfirmAction,
+      cancelLabel: t.common.cancel,
+      destructive: true,
+    });
+    if (!accepted) {
+      return;
+    }
+
     setDemoState(resetDemoState());
     setStatusFilter("All");
     setSearchQuery("");
     setFormResetKey((prev) => prev + 1);
-    setFeedbackMessage(
-      "Demo restored to the original synthetic settlement batch (1 initial receipt of BDT 1,800).",
-    );
+    setFeedbackMessage(t.demo.demoResetToast);
+    toast(t.demo.demoResetToast, "info");
   }
 
   function handleExportCsv() {
@@ -124,8 +145,9 @@ export function DemoDashboard() {
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 
     setFeedbackMessage(
-      `Exported ${demoState.batch.batchId.toLowerCase()}-reconciliation.csv with current totals and ${demoState.receipts.length} receipt(s).`,
+      `${t.demo.csvExportedToast} (${demoState.batch.batchId.toLowerCase()}-reconciliation.csv)`,
     );
+    toast(t.demo.csvExportedToast, "success");
   }
 
   return (
@@ -138,10 +160,11 @@ export function DemoDashboard() {
       </a>
 
       {/* Synthetic Demo Notice Bar */}
-      <div className="border-b border-blue-200 bg-blue-50 px-4 py-2 text-center text-xs font-medium text-[#0B1B34] sm:px-6">
-        <span className="font-semibold text-[#1D4ED8]">SYNTHETIC DEMO:</span>{" "}
-        Fictional consignments and courier rates for illustration only. Changes
-        are stored in memory and reset when the page is refreshed.
+      <div className="border-b border-blue-200 bg-blue-50 px-4 py-2 text-center text-xs font-medium text-[#0B1B34] sm:px-6 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-slate-100">
+        <span className="font-semibold text-[#1D4ED8] dark:text-blue-400">
+          {t.demo.badge}:
+        </span>{" "}
+        {t.common.syntheticDataNotice}
       </div>
 
       {/* Responsive Dashboard Header */}
@@ -184,54 +207,32 @@ export function DemoDashboard() {
 
             <Link
               href="/"
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-md focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#1D4ED8] sm:gap-2"
-              aria-label="ClearCOD Homepage"
+              className="inline-flex shrink-0 items-center rounded-md focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#1D4ED8]"
+              aria-label={t.common.home}
             >
-              <span
-                className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#0B1B34] text-white sm:h-8 sm:w-8"
-                aria-hidden="true"
-              >
-                <svg width="16" height="16" viewBox="0 0 20 20" fill="none">
-                  <rect
-                    x="2.5"
-                    y="3.5"
-                    width="15"
-                    height="13"
-                    rx="2.5"
-                    stroke="currentColor"
-                    strokeWidth="1.6"
-                  />
-                  <path
-                    d="M6.5 10.25L8.9 12.6L13.75 7.5"
-                    stroke="#60A5FA"
-                    strokeWidth="1.8"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
-              </span>
-              <span className="whitespace-nowrap text-sm font-semibold tracking-tight text-[#0B1B34] sm:text-base">
-                Clear<span className="text-[#1D4ED8]">COD</span>
-              </span>
+              <BrandLogo />
             </Link>
 
-            <span className="hidden whitespace-nowrap rounded-full border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700 sm:inline-flex">
-              Interactive Demo
+            <span className="hidden whitespace-nowrap rounded-full border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700 xl:inline-flex dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+              {t.demo.badge}
             </span>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            <LanguageSelector compact />
+            <ThemeToggle compact />
+
             <Link
               href="/"
-              className="hidden whitespace-nowrap items-center rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 hover:text-[#0B1B34] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8] md:inline-flex"
+              className="hidden whitespace-nowrap items-center rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 hover:text-[#0B1B34] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8] xl:inline-flex dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
             >
-              Back to Homepage
+              {t.common.home}
             </Link>
 
             <button
               type="button"
               onClick={handleExportCsv}
-              className="inline-flex whitespace-nowrap items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-[#0B1B34] transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8] sm:px-3"
+              className="hidden whitespace-nowrap items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-[#0B1B34] transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8] sm:inline-flex sm:px-3 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
             >
               <svg
                 width="14"
@@ -249,18 +250,16 @@ export function DemoDashboard() {
                   strokeLinejoin="round"
                 />
               </svg>
-              <span>Export CSV</span>
+              <span>{t.demo.exportCsv}</span>
             </button>
 
             <button
               type="button"
               onClick={handleResetDemo}
-              aria-label="Reset demo to initial synthetic data"
-              className="inline-flex whitespace-nowrap items-center gap-1.5 rounded-lg bg-[#0B1B34] px-2.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8] sm:px-3"
+              aria-label={t.demo.resetDemo}
+              className="inline-flex whitespace-nowrap items-center gap-1.5 rounded-lg bg-[#0B1B34] px-2.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8] sm:px-3 dark:border dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700"
             >
-              <span>
-                Reset<span className="hidden sm:inline"> Demo</span>
-              </span>
+              <span>{t.common.reset}</span>
             </button>
           </div>
         </div>
@@ -273,7 +272,7 @@ export function DemoDashboard() {
             className="border-t border-slate-200 bg-white px-4 py-3 lg:hidden"
           >
             <ul className="space-y-1">
-              {SIDEBAR_SECTIONS.map((item) => (
+              {sidebarSections.map((item) => (
                 <li key={item.href}>
                   <a
                     href={item.href}
@@ -308,7 +307,7 @@ export function DemoDashboard() {
                 Reconciliation
               </p>
               <ul className="mt-2 space-y-1">
-                {SIDEBAR_SECTIONS.map((item) => (
+                {sidebarSections.map((item) => (
                   <li key={item.href}>
                     <a
                       href={item.href}

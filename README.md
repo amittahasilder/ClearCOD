@@ -17,11 +17,18 @@ E-commerce merchants in Bangladesh rely heavily on Cash-on-Delivery (COD) courie
 
 ## Application Preview (Synthetic Data)
 
-### Landing Page
+### Landing Page (Light, EN)
 ![ClearCOD Landing Page](docs/screenshots/landing-desktop.png)
 
-### Interactive Public Synthetic Demo (`/demo`)
+### Landing Page (Dark, বাংলা)
+![ClearCOD Landing Page Dark Bengali](docs/screenshots/landing-dark-bn.png)
+
+### Command Palette (`Ctrl+K`, Dark, 简体中文)
+![ClearCOD Command Palette Chinese](docs/screenshots/landing-dark-zh-cmdk.png)
+
+### Interactive Public Synthetic Demo (`/demo` — Light & Dark)
 ![ClearCOD Interactive Public Demo](docs/screenshots/demo-desktop.png)
+![ClearCOD Interactive Public Demo Dark](docs/screenshots/demo-dark-desktop.png)
 
 ### Authentication (`/login`)
 ![ClearCOD Sign In](docs/screenshots/login-desktop.png)
@@ -30,6 +37,7 @@ E-commerce merchants in Bangladesh rely heavily on Cash-on-Delivery (COD) courie
 
 ## Implemented Features
 
+- **Theme System, Multilingual UI & Enterprise UX:** Full **Light / Dark / System** mode (zero-flash pre-hydration), built-in **English (`en`)**, **Bengali (`bn`)**, and **Simplified Chinese (`zh-CN`)** with `Geist`, `Noto Sans Bengali`, and `Noto Sans SC` (SIL OFL 1.1), tenant-isolated RBAC global search (`GET /api/search`), `Ctrl+K` / `Cmd+K` Command Palette, accessible toasts, confirmation dialogs, skeleton loading, and env-configurable white-label branding.
 - **Public Landing & Interactive Synthetic Demo (`/`, `/demo`):** Instant hands-on COD reconciliation demo with CSV formula-safe export and zero private data exposure.
 - **Authentication & Identity Isolation:** Better Auth with PostgreSQL-backed sessions (`auth` schema isolated from `public`), mandatory email verification, password reset with session revocation, DB-backed auth rate limits, and immutable `auth.user -> public.users` identity mapping.
 - **Multi-Tenant Organizations & 5-Role RBAC:** `OWNER`, `ADMIN`, `FINANCE`, `OPERATIONS`, and `VIEWER` with deny-by-default server & PostgreSQL permission enforcement, team invitations with token rotation/revocation, and suspension guards.

@@ -63,7 +63,9 @@ CLEARCOD_ALLOW_SYNTHETIC_CSV_IMPORT=true
 CLEARCOD_FORBIDDEN_PROD_HOST_PREFIX=<your-production-db-host-prefix>
 ```
 
-*(Optional: add `UPSTASH_REDIS_REST_URL` & `UPSTASH_REDIS_REST_TOKEN` for live Redis rate limiting, and `RESEND_API_KEY` for Resend email testing — see `docs/UPSTASH_REDIS_SETUP_GUIDE.md` and `docs/RESEND_EMAIL_SETUP_GUIDE.md`.)*
+*(Optional white-label & UX overrides: set `NEXT_PUBLIC_APP_NAME`, `NEXT_PUBLIC_LOGO_URL`, `NEXT_PUBLIC_FAVICON_URL`, `NEXT_PUBLIC_DEFAULT_THEME=light|dark|system`, and `NEXT_PUBLIC_DEFAULT_LOCALE=en|bn|zh-CN` — see `docs/CUSTOMIZATION_GUIDE.md`.)*
+
+*(Optional cloud services: add `UPSTASH_REDIS_REST_URL` & `UPSTASH_REDIS_REST_TOKEN` for live Redis rate limiting, and `RESEND_API_KEY` for Resend email testing — see `docs/UPSTASH_REDIS_SETUP_GUIDE.md` and `docs/RESEND_EMAIL_SETUP_GUIDE.md`.)*
 
 ### Step 3: Run Migrations & Verify Database
 ```bash
