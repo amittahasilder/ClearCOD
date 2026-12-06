@@ -1,6 +1,7 @@
 # ClearCOD — Cash-on-Delivery (COD) Financial Reconciliation Platform
 
-- **Live Synthetic Demo (Vercel):** https://clearcod.vercel.app (Interactive Sandbox: https://clearcod.vercel.app/demo/)
+- **Live Synthetic Demo (Vercel):** https://clearcod.vercel.app (Interactive Demo: https://clearcod.vercel.app/demo/)
+- **Live Full-Stack Online Sandbox (Vercel + Isolated Neon):** https://clearcod-sandbox.vercel.app (Google OAuth Allowlisted Login: https://clearcod-sandbox.vercel.app/login)
 - **Author & GitHub Profile:** [@amittahasilder](https://github.com/amittahasilder)
 - **Repository:** https://github.com/amittahasilder/ClearCOD
 

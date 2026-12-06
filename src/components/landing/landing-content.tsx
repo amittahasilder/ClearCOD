@@ -11,6 +11,9 @@ import { APP_BRAND } from "@/lib/config/brand";
 export function LandingContent() {
   const { t } = useAppPreferences();
   const isStaticDemo = process.env.NEXT_PUBLIC_STATIC_DEMO_MODE === "true";
+  const sandboxLoginUrl =
+    process.env.NEXT_PUBLIC_SANDBOX_LOGIN_URL ||
+    "https://clearcod-sandbox.vercel.app/login";
 
   const targetRoles = [
     t.landing.roleOwners,
@@ -280,7 +283,14 @@ export function LandingContent() {
               >
                 {t.landing.ctaPrimary}
               </Link>
-              {!isStaticDemo && (
+              {isStaticDemo ? (
+                <a
+                  href={sandboxLoginUrl}
+                  className="inline-flex w-full items-center justify-center rounded-lg border border-slate-600 bg-transparent px-6 py-3 text-sm font-medium text-white transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white sm:w-auto"
+                >
+                  {t.landing.ctaSecondary}
+                </a>
+              ) : (
                 <Link
                   href="/login"
                   className="inline-flex w-full items-center justify-center rounded-lg border border-slate-600 bg-transparent px-6 py-3 text-sm font-medium text-white transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white sm:w-auto"
