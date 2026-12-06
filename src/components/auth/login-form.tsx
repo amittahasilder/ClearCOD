@@ -27,6 +27,35 @@ export function LoginForm({ nextPath }: LoginFormProps) {
   const [fieldErrors, setFieldErrors] = useState<AuthFieldErrors>({});
   const [needsVerification, setNeedsVerification] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [googleSubmitting, setGoogleSubmitting] = useState(false);
+  const showSandboxGoogleOAuth =
+    process.env.NEXT_PUBLIC_SANDBOX_GOOGLE_OAUTH === "true";
+
+  async function handleGoogleSignIn() {
+    setFieldErrors({});
+    setGoogleSubmitting(true);
+    try {
+      const safeDestination = sanitizeInternalRedirect(
+        effectiveNextPath,
+        "/account",
+      );
+      const { error } = await authClient.signIn.social({
+        provider: "google",
+        callbackURL: safeDestination,
+      });
+      if (error) {
+        setFieldErrors({
+          form: "Google sign-in is restricted to approved verified sandbox test accounts.",
+        });
+        setGoogleSubmitting(false);
+      }
+    } catch {
+      setFieldErrors({
+        form: t.auth.authServiceUnavailable,
+      });
+      setGoogleSubmitting(false);
+    }
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -219,12 +248,50 @@ export function LoginForm({ nextPath }: LoginFormProps) {
 
         <button
           type="submit"
-          disabled={submitting}
+          disabled={submitting || googleSubmitting}
           className="inline-flex w-full items-center justify-center rounded-lg bg-[#1D4ED8] px-4 py-2.5 text-sm font-medium text-white shadow-xs transition-colors hover:bg-[#1E40AF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600"
         >
           {submitting ? t.auth.signingInButton : t.auth.signInButton}
         </button>
       </form>
+
+      {showSandboxGoogleOAuth && (
+        <div className="mt-5 border-t border-slate-200 pt-5 dark:border-slate-700">
+          <button
+            type="button"
+            disabled={submitting || googleSubmitting}
+            onClick={handleGoogleSignIn}
+            className="inline-flex w-full items-center justify-center gap-2.5 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-[#0B1B34] shadow-2xs transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8] disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                fill="#4285F4"
+                d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.5c-.3 1.5-1.1 2.7-2.4 3.6v3h3.9c2.3-2.1 3.5-5.2 3.5-8.8z"
+              />
+              <path
+                fill="#34A853"
+                d="M12 24c3.2 0 6-1.1 8-3l-3.9-3c-1.1.7-2.5 1.2-4.1 1.2-3.2 0-5.9-2.1-6.9-5H1.1v3.1C3.1 21.3 7.2 24 12 24z"
+              />
+              <path
+                fill="#FBBC05"
+                d="M5.1 14.2c-.2-.7-.4-1.4-.4-2.2s.1-1.5.4-2.2V6.7H1.1C.4 8.3 0 10.1 0 12s.4 3.7 1.1 5.3l4-3.1z"
+              />
+              <path
+                fill="#EA4335"
+                d="M12 4.8c1.8 0 3.3.6 4.6 1.8l3.4-3.4C17.9 1.2 15.2 0 12 0 7.2 0 3.1 2.7 1.1 6.7l4 3.1c1-2.9 3.7-5 6.9-5z"
+              />
+            </svg>
+            <span>
+              {googleSubmitting
+                ? t.auth.signingInButton
+                : "Continue with Google (Approved Sandbox Users)"}
+            </span>
+          </button>
+          <p className="mt-2 text-center text-[11px] leading-4 text-slate-500 dark:text-slate-400">
+            Verified Google identities only. Password-reset &amp; email-invite delivery remain unavailable until a custom Resend domain is verified.
+          </p>
+        </div>
+      )}
 
       <p className="mt-6 border-t border-slate-200 pt-5 text-center text-sm text-slate-600">
         {t.auth.noAccount}{" "}

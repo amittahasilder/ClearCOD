@@ -10,6 +10,8 @@ import {
   type RateLimitPolicyId,
 } from "./policies.ts";
 import { recordDependencyFailure } from "../observability/metrics.ts";
+import { evaluateOnlineSandboxPolicy } from "../security/online-sandbox-policy.ts";
+import { PostgresSandboxRateLimitStore } from "./postgres-sandbox-store.ts";
 
 export class ApiRateLimitError extends Error {
   readonly statusCode = 429;
@@ -40,11 +42,11 @@ export interface RateLimitConsumeResult {
   readonly remaining: number;
   readonly resetAtMs: number;
   readonly retryAfterSeconds: number;
-  readonly backend: "upstash" | "memory" | "custom";
+  readonly backend: "upstash" | "postgres-sandbox" | "memory" | "custom";
 }
 
 export interface RateLimitStore {
-  readonly backend: "upstash" | "memory" | "custom";
+  readonly backend: "upstash" | "postgres-sandbox" | "memory" | "custom";
   consume(params: {
     readonly key: string;
     readonly limit: number;
@@ -53,13 +55,14 @@ export interface RateLimitStore {
   }): Promise<RateLimitConsumeResult>;
 }
 
-export type RateLimitBackendMode = "upstash" | "memory";
+export type RateLimitBackendMode = "upstash" | "postgres-sandbox" | "memory";
 
 export interface ResolvedRateLimitConfig {
   readonly mode: RateLimitBackendMode;
   readonly isProduction: boolean;
   readonly upstashUrl?: string;
   readonly upstashToken?: string;
+  readonly authDatabaseUrl?: string;
   readonly timeoutMs: number;
 }
 
@@ -110,6 +113,21 @@ export function resolveRateLimitConfig(
       throw new RateLimitServiceUnavailableError(
         "In-memory rate limiting is forbidden in production. Configure Upstash Redis.",
       );
+    }
+    if (requestedBackend === "postgres-sandbox") {
+      const sandboxPolicy = evaluateOnlineSandboxPolicy(env);
+      const authDatabaseUrl = (env.AUTH_DATABASE_URL ?? "").trim();
+      if (!sandboxPolicy.enabled || !authDatabaseUrl) {
+        throw new RateLimitServiceUnavailableError(
+          "PostgreSQL sandbox rate limiting requires all multi-factor isolated sandbox checks to pass.",
+        );
+      }
+      return {
+        mode: "postgres-sandbox",
+        isProduction: true,
+        authDatabaseUrl,
+        timeoutMs,
+      };
     }
     if (!hasValidUpstash) {
       throw new RateLimitServiceUnavailableError(
@@ -374,7 +392,23 @@ export class UpstashRateLimitStore implements RateLimitStore {
 const globalForRateLimit = globalThis as unknown as {
   __clearcodMemoryRateLimitStore?: MemoryRateLimitStore;
   __clearcodUpstashStores?: Map<string, UpstashRateLimitStore>;
+  __clearcodPgSandboxStores?: Map<string, PostgresSandboxRateLimitStore>;
 };
+
+function getCachedPgSandboxStore(
+  authDatabaseUrl: string,
+): PostgresSandboxRateLimitStore {
+  if (!globalForRateLimit.__clearcodPgSandboxStores) {
+    globalForRateLimit.__clearcodPgSandboxStores = new Map();
+  }
+  const cacheKey = hashRateLimitIdentifier(authDatabaseUrl, "pg-sandbox-rl");
+  let store = globalForRateLimit.__clearcodPgSandboxStores.get(cacheKey);
+  if (!store) {
+    store = new PostgresSandboxRateLimitStore(authDatabaseUrl);
+    globalForRateLimit.__clearcodPgSandboxStores.set(cacheKey, store);
+  }
+  return store;
+}
 
 export function getDefaultMemoryRateLimitStore(): MemoryRateLimitStore {
   if (!globalForRateLimit.__clearcodMemoryRateLimitStore) {
@@ -410,21 +444,21 @@ export async function consumeRateLimit(options: {
 }): Promise<{
   readonly remaining: number;
   readonly resetAtMs: number;
-  readonly backend: "upstash" | "memory" | "custom";
+  readonly backend: "upstash" | "postgres-sandbox" | "memory" | "custom";
 }> {
   const env = options.env ?? process.env;
   const config = options.storeOverride
     ? { timeoutMs: parseBoundedTimeoutMs(env.RATE_LIMIT_TIMEOUT_MS) }
     : resolveRateLimitConfig(env);
 
+  const resolved = config as ResolvedRateLimitConfig;
   const store: RateLimitStore =
     options.storeOverride ??
-    ((config as ResolvedRateLimitConfig).mode === "upstash"
-      ? getCachedUpstashStore(
-          (config as ResolvedRateLimitConfig).upstashUrl!,
-          (config as ResolvedRateLimitConfig).upstashToken!,
-        )
-      : getDefaultMemoryRateLimitStore());
+    (resolved.mode === "upstash"
+      ? getCachedUpstashStore(resolved.upstashUrl!, resolved.upstashToken!)
+      : resolved.mode === "postgres-sandbox"
+        ? getCachedPgSandboxStore(resolved.authDatabaseUrl!)
+        : getDefaultMemoryRateLimitStore());
 
   // Always hash raw scope/key inputs so no PII or raw identifiers ever enter Redis.
   const hashedKey = `${options.scope}:${hashRateLimitIdentifier(options.key, options.scope, env)}`;
@@ -455,7 +489,7 @@ export async function enforceRateLimitPolicy(options: {
 }): Promise<{
   readonly remaining: number;
   readonly resetAtMs: number;
-  readonly backend: "upstash" | "memory" | "custom";
+  readonly backend: "upstash" | "postgres-sandbox" | "memory" | "custom";
 }> {
   const policy = RATE_LIMIT_POLICIES[options.policyId];
   return consumeRateLimit({

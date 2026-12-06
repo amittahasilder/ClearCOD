@@ -24,6 +24,7 @@ export type OnlineSandboxPolicyResult =
   | {
       readonly enabled: true;
       readonly sandboxHost: string;
+      readonly sandboxDbHost: string;
       readonly sandboxDbPrefix: string;
       readonly allowedEmails: ReadonlySet<string>;
       readonly realFinancialPostingPermitted: false;
@@ -35,8 +36,8 @@ export type OnlineSandboxPolicyResult =
         | "INVALID_SANDBOX_IDENTITY"
         | "INVALID_SANDBOX_AUTH_URL"
         | "SANDBOX_HOST_MISMATCH"
-        | "MISSING_SANDBOX_DB_PREFIX"
-        | "SANDBOX_DB_PREFIX_CONFLICT"
+        | "MISSING_SANDBOX_DB_HOST"
+        | "SANDBOX_DB_HOST_CONFLICT"
         | "INVALID_SANDBOX_DATABASE_URL"
         | "INVALID_SANDBOX_AUTH_DATABASE_URL"
         | "SANDBOX_EMAIL_ALLOWLIST_REQUIRED";
@@ -60,6 +61,7 @@ export function parseApprovedSandboxEmails(
 function validateSandboxPgUrl(
   rawUrl: string | undefined,
   expectedUser: "clearcod_app" | "clearcod_auth",
+  exactAllowedHost: string,
   requiredPrefix: string,
   forbiddenPrefixes: readonly string[],
 ): boolean {
@@ -76,11 +78,18 @@ function validateSandboxPgUrl(
   if (decodeURIComponent(parsed.username) !== expectedUser) {
     return false;
   }
+  if (parsed.pathname.replace(/^\/+/, "") !== "clearcod") {
+    return false;
+  }
   if ((parsed.searchParams.get("sslmode") ?? "").toLowerCase() !== "verify-full") {
     return false;
   }
   const host = parsed.hostname.toLowerCase();
-  if (!host.startsWith(requiredPrefix.toLowerCase())) {
+  // Require BOTH exact approved endpoint host AND prefix match (never prefix alone)
+  if (host !== exactAllowedHost.toLowerCase()) {
+    return false;
+  }
+  if (requiredPrefix && !host.startsWith(requiredPrefix.toLowerCase())) {
     return false;
   }
   for (const forbidden of forbiddenPrefixes) {
@@ -145,11 +154,14 @@ export function evaluateOnlineSandboxPolicy(
     };
   }
 
+  const exactDbHost = (env.CLEARCOD_SANDBOX_EXACT_POOLED_HOST ?? "")
+    .trim()
+    .toLowerCase();
   const requiredDbPrefix = (env.CLEARCOD_SANDBOX_DB_HOST_PREFIX ?? "").trim();
-  if (requiredDbPrefix.length < 6) {
+  if (!exactDbHost || !exactDbHost.includes(".") || requiredDbPrefix.length < 6) {
     return {
       enabled: false,
-      reasonCode: "MISSING_SANDBOX_DB_PREFIX",
+      reasonCode: "MISSING_SANDBOX_DB_HOST",
       realFinancialPostingPermitted: false,
     };
   }
@@ -164,13 +176,15 @@ export function evaluateOnlineSandboxPolicy(
   ];
 
   for (const forbidden of forbiddenPrefixes) {
+    const f = forbidden.toLowerCase();
     if (
-      requiredDbPrefix.toLowerCase().includes(forbidden.toLowerCase()) ||
-      forbidden.toLowerCase().includes(requiredDbPrefix.toLowerCase())
+      exactDbHost.includes(f) ||
+      requiredDbPrefix.toLowerCase().includes(f) ||
+      f.includes(requiredDbPrefix.toLowerCase())
     ) {
       return {
         enabled: false,
-        reasonCode: "SANDBOX_DB_PREFIX_CONFLICT",
+        reasonCode: "SANDBOX_DB_HOST_CONFLICT",
         realFinancialPostingPermitted: false,
       };
     }
@@ -180,6 +194,7 @@ export function evaluateOnlineSandboxPolicy(
     !validateSandboxPgUrl(
       env.DATABASE_URL,
       "clearcod_app",
+      exactDbHost,
       requiredDbPrefix,
       forbiddenPrefixes,
     )
@@ -195,6 +210,7 @@ export function evaluateOnlineSandboxPolicy(
     !validateSandboxPgUrl(
       env.AUTH_DATABASE_URL,
       "clearcod_auth",
+      exactDbHost,
       requiredDbPrefix,
       forbiddenPrefixes,
     )
@@ -220,6 +236,7 @@ export function evaluateOnlineSandboxPolicy(
   return {
     enabled: true,
     sandboxHost: allowedHost,
+    sandboxDbHost: exactDbHost,
     sandboxDbPrefix: requiredDbPrefix,
     allowedEmails,
     realFinancialPostingPermitted: false,

@@ -15,7 +15,10 @@ import {
   EmailProviderError,
   resolveTokenExpirations,
 } from "@/server/email/service";
-import { evaluateOnlineSandboxPolicy } from "@/server/security/online-sandbox-policy";
+import {
+  evaluateOnlineSandboxPolicy,
+  isApprovedSandboxUserEmail,
+} from "@/server/security/online-sandbox-policy";
 
 function resolveAuthConfig() {
   const secret = (process.env.BETTER_AUTH_SECRET ?? "").trim();
@@ -54,12 +57,22 @@ function resolveAuthConfig() {
 
   const tokenExpirations = resolveTokenExpirations(process.env);
 
+  const googleClientId = (process.env.GOOGLE_CLIENT_ID ?? "").trim();
+  const googleClientSecret = (process.env.GOOGLE_CLIENT_SECRET ?? "").trim();
+  const enableSandboxGoogleOAuth =
+    isVerifiedOnlineSandbox &&
+    googleClientId.length > 10 &&
+    googleClientSecret.length > 10;
+
   return {
     secret,
     baseURL: parsedBaseUrl.origin,
     trustedOrigins: [parsedBaseUrl.origin],
     isLocalDevOnly,
     isVerifiedOnlineSandbox,
+    enableSandboxGoogleOAuth,
+    googleClientId,
+    googleClientSecret,
     useSecureCookies: parsedBaseUrl.protocol === "https:",
     tokenExpirations,
   };
@@ -185,6 +198,34 @@ function createAuthInstance() {
         path: "/",
       },
     },
+    ...(cfg.enableSandboxGoogleOAuth
+      ? {
+          socialProviders: {
+            google: {
+              clientId: cfg.googleClientId,
+              clientSecret: cfg.googleClientSecret,
+            },
+          },
+          databaseHooks: {
+            user: {
+              create: {
+                before: async (user) => {
+                  const email = typeof user.email === "string" ? user.email : "";
+                  if (
+                    !user.emailVerified ||
+                    !isApprovedSandboxUserEmail(email, process.env)
+                  ) {
+                    throw new Error(
+                      "SANDBOX_ACCESS_RESTRICTED: Only approved verified test accounts may access this isolated sandbox.",
+                    );
+                  }
+                  return { data: user };
+                },
+              },
+            },
+          },
+        }
+      : {}),
     plugins: [nextCookies()],
   });
 }

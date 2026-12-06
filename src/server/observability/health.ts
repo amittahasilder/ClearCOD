@@ -2,6 +2,7 @@ import { Redis } from "@upstash/redis";
 
 import { resolveEmailTransportPolicy, type EmailEnvSource } from "../email/transport-policy.ts";
 import { resolveRateLimitConfig } from "../rate-limit/engine.ts";
+import { evaluateOnlineSandboxPolicy } from "../security/online-sandbox-policy.ts";
 import { logStructuredEvent } from "./logger.ts";
 import { recordDependencyFailure } from "./metrics.ts";
 
@@ -75,6 +76,9 @@ export async function evaluateSystemReadiness(
         if (rlConfig.mode === "memory") {
           return "local_memory";
         }
+        if (rlConfig.mode === "postgres-sandbox") {
+          return "ok";
+        }
         if (rlConfig.upstashUrl && rlConfig.upstashToken) {
           const redisOk = await runBoundedBooleanProbe(
             options.checkRedisPing ??
@@ -138,10 +142,15 @@ export async function evaluateSystemReadiness(
     emailStatus = "not_configured";
   }
 
+  const isVerifiedGoogleSandbox =
+    evaluateOnlineSandboxPolicy(env).enabled &&
+    (env.GOOGLE_CLIENT_ID ?? "").trim().length > 10 &&
+    (env.GOOGLE_CLIENT_SECRET ?? "").trim().length > 10;
+
   const ready =
     dbOk &&
     rateLimitStatus !== "unavailable" &&
-    (!isProduction || emailStatus === "configured");
+    (!isProduction || emailStatus === "configured" || isVerifiedGoogleSandbox);
 
   return {
     ok: ready,

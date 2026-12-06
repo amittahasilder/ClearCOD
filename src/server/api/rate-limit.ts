@@ -42,7 +42,7 @@ export async function checkApiRateLimit(options: {
 }): Promise<{
   readonly remaining: number;
   readonly resetAtMs: number;
-  readonly backend: "upstash" | "memory" | "custom";
+  readonly backend: "upstash" | "postgres-sandbox" | "memory" | "custom";
 }> {
   return consumeRateLimit(options);
 }
