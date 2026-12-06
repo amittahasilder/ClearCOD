@@ -1,0 +1,6 @@
+/api/* /404.html 404!
+/dashboard/* /404.html 404!
+/account /404.html 404!
+/onboarding /404.html 404!
+/login /demo/ 302!
+/register /demo/ 302!
