@@ -212,3 +212,59 @@ export function isSafeAuthCallbackDestination(
     return false;
   }
 }
+
+/**
+ * Normalizes an OAuth environment value by trimming outer whitespace and
+ * stripping accidental matching outer quotes without mutating inner characters.
+ */
+export function normalizeOAuthEnvValue(raw: string | undefined): string {
+  if (!raw) {
+    return "";
+  }
+  const trimmed = raw.trim();
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+/**
+ * Maps OAuth callback `?error=` query codes to safe, sanitized user messages.
+ * Never reflects untrusted raw query strings into the UI.
+ */
+export function mapOAuthCallbackError(
+  rawError: string | null | undefined,
+): string | null {
+  if (!rawError) {
+    return null;
+  }
+  const normalized = rawError.trim().toLowerCase();
+  if (!normalized) {
+    return null;
+  }
+
+  switch (normalized) {
+    case "invalid_code":
+      return "Google sign-in could not complete the authorization exchange. Please try signing in again, or verify that the configured Google OAuth client secret matches Google Cloud Console.";
+    case "state_mismatch":
+    case "state_not_found":
+    case "state_invalid":
+      return "Your sign-in session expired or did not match. Please start Google sign-in again from this page.";
+    case "access_denied":
+      return "Google sign-in was canceled before completion.";
+    case "unable_to_create_user":
+    case "unable_to_create_session":
+    case "sandbox_access_restricted":
+      return "Google sign-in is restricted to approved verified sandbox test accounts.";
+    case "email_not_verified":
+      return "Your Google account must have a verified email address to access this sandbox.";
+    case "account_not_linked":
+      return "This Google account could not be linked automatically. Please contact the sandbox administrator.";
+    default:
+      return "Sign-in could not be completed. Please try again.";
+  }
+}

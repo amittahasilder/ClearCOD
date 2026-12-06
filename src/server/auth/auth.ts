@@ -3,13 +3,16 @@ import "server-only";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { nextCookies } from "better-auth/next-js";
+import { eq } from "drizzle-orm";
 
 import {
   MAX_PASSWORD_LENGTH,
   MIN_PASSWORD_LENGTH,
+  normalizeOAuthEnvValue,
 } from "@/lib/auth/validation";
 import { getAuthDb } from "@/server/auth/auth-db";
-import { betterAuthDrizzleSchema } from "@/server/db/auth-schema";
+import { getAppDbPool } from "@/server/db/app-db";
+import { authUser, betterAuthDrizzleSchema } from "@/server/db/auth-schema";
 import {
   createEmailDeliveryService,
   EmailProviderError,
@@ -57,8 +60,10 @@ function resolveAuthConfig() {
 
   const tokenExpirations = resolveTokenExpirations(process.env);
 
-  const googleClientId = (process.env.GOOGLE_CLIENT_ID ?? "").trim();
-  const googleClientSecret = (process.env.GOOGLE_CLIENT_SECRET ?? "").trim();
+  const googleClientId = normalizeOAuthEnvValue(process.env.GOOGLE_CLIENT_ID);
+  const googleClientSecret = normalizeOAuthEnvValue(
+    process.env.GOOGLE_CLIENT_SECRET,
+  );
   const enableSandboxGoogleOAuth =
     isVerifiedOnlineSandbox &&
     googleClientId.length > 10 &&
@@ -87,6 +92,9 @@ function createAuthInstance() {
     baseURL: cfg.baseURL,
     secret: cfg.secret,
     trustedOrigins: cfg.trustedOrigins,
+    onAPIError: {
+      errorURL: "/login",
+    },
     database: drizzleAdapter(getAuthDb(), {
       provider: "pg",
       schema: betterAuthDrizzleSchema,
@@ -220,6 +228,49 @@ function createAuthInstance() {
                     );
                   }
                   return { data: user };
+                },
+              },
+            },
+            session: {
+              create: {
+                before: async (session) => {
+                  const rows = await getAuthDb()
+                    .select({
+                      email: authUser.email,
+                      emailVerified: authUser.emailVerified,
+                    })
+                    .from(authUser)
+                    .where(eq(authUser.id, session.userId))
+                    .limit(1);
+                  const matched = rows[0];
+                  if (
+                    !matched ||
+                    matched.emailVerified !== true ||
+                    !isApprovedSandboxUserEmail(matched.email, process.env)
+                  ) {
+                    throw new Error(
+                      "SANDBOX_ACCESS_RESTRICTED: Only approved verified test accounts may access this isolated sandbox.",
+                    );
+                  }
+                  return { data: session };
+                },
+                after: async (session) => {
+                  // Provision domain profile idempotently after auth.user is committed so
+                  // verified Google OAuth users route cleanly to /onboarding or /dashboard.
+                  const pool = getAppDbPool();
+                  const client = await pool.connect();
+                  try {
+                    await client.query("BEGIN");
+                    await client.query(
+                      `SELECT domain_user_id FROM public.ensure_authenticated_user_identity($1)`,
+                      [session.userId],
+                    );
+                    await client.query("COMMIT");
+                  } catch {
+                    await client.query("ROLLBACK").catch(() => {});
+                  } finally {
+                    client.release();
+                  }
                 },
               },
             },

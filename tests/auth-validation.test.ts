@@ -4,6 +4,8 @@ import test from "node:test";
 
 import {
   isSafeAuthCallbackDestination,
+  mapOAuthCallbackError,
+  normalizeOAuthEnvValue,
   sanitizeInternalRedirect,
   validateEmailAddress,
   validateLoginInput,
@@ -445,6 +447,38 @@ test("enforces explicit deny-by-default RBAC permission matrix across all 5 role
   assert.match(mig0007, /REVOKE ALL ON FUNCTION public\.manage_organization_member/i);
   assert.equal(/EXECUTE\s+'/i.test(mig0007), false);
   assert.equal(/postgres(?:ql)?:\/\//i.test(mig0006 + mig0007), false);
+});
+
+test("normalizes OAuth env values safely and maps OAuth callback errors without reflecting untrusted query strings", () => {
+  assert.equal(normalizeOAuthEnvValue(undefined), "");
+  assert.equal(normalizeOAuthEnvValue("  plain-value  "), "plain-value");
+  assert.equal(normalizeOAuthEnvValue('  "quoted-secret"  '), "quoted-secret");
+  assert.equal(normalizeOAuthEnvValue(" 'single-quoted' "), "single-quoted");
+  assert.equal(normalizeOAuthEnvValue('mismatched"quote'), 'mismatched"quote');
+
+  assert.equal(mapOAuthCallbackError(null), null);
+  assert.equal(mapOAuthCallbackError(""), null);
+  assert.match(mapOAuthCallbackError("invalid_code") ?? "", /client secret|authorization/i);
+  assert.match(mapOAuthCallbackError("state_mismatch") ?? "", /expired|start Google sign-in again/i);
+  assert.match(mapOAuthCallbackError("state_not_found") ?? "", /expired|start Google sign-in again/i);
+  assert.match(mapOAuthCallbackError("access_denied") ?? "", /canceled/i);
+  assert.match(mapOAuthCallbackError("unable_to_create_user") ?? "", /approved verified sandbox/i);
+  assert.match(mapOAuthCallbackError("unable_to_create_session") ?? "", /approved verified sandbox/i);
+
+  // Never reflect raw untrusted error query params into rendered copy
+  const injected = "<script>alert(1)</script>";
+  const mappedInjected = mapOAuthCallbackError(injected) ?? "";
+  assert.equal(mappedInjected.includes("<script>"), false);
+  assert.equal(mappedInjected.includes("alert"), false);
+
+  // Verify OAuth error routing and post-login session/domain mapping guards in source
+  const authSrc = readFileSync("src/server/auth/auth.ts", "utf8");
+  const loginFormSrc = readFileSync("src/components/auth/login-form.tsx", "utf8");
+  assert.match(authSrc, /errorURL:\s*"\/login"/);
+  assert.match(authSrc, /session:\s*\{[\s\S]*create:\s*\{[\s\S]*before:/);
+  assert.match(authSrc, /ensure_authenticated_user_identity/);
+  assert.match(loginFormSrc, /errorCallbackURL:\s*"\/login"/);
+  assert.match(loginFormSrc, /sanitizeInternalRedirect\(\s*effectiveNextPath,\s*"\/dashboard"/);
 });
 
 

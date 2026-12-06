@@ -7,6 +7,7 @@ import { useState, type FormEvent } from "react";
 import { useAppPreferences } from "@/components/providers/app-providers";
 import { authClient } from "@/lib/auth/client";
 import {
+  mapOAuthCallbackError,
   sanitizeInternalRedirect,
   validateLoginInput,
   type AuthFieldErrors,
@@ -21,6 +22,7 @@ export function LoginForm({ nextPath }: LoginFormProps) {
   const { t } = useAppPreferences();
   const searchParams = useSearchParams();
   const effectiveNextPath = nextPath ?? searchParams.get("next");
+  const oauthCallbackError = mapOAuthCallbackError(searchParams.get("error"));
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -37,11 +39,12 @@ export function LoginForm({ nextPath }: LoginFormProps) {
     try {
       const safeDestination = sanitizeInternalRedirect(
         effectiveNextPath,
-        "/account",
+        "/dashboard",
       );
       const { error } = await authClient.signIn.social({
         provider: "google",
         callbackURL: safeDestination,
+        errorCallbackURL: "/login",
       });
       if (error) {
         setFieldErrors({
@@ -128,12 +131,12 @@ export function LoginForm({ nextPath }: LoginFormProps) {
         </p>
       </div>
 
-      {fieldErrors.form && (
+      {(fieldErrors.form || oauthCallbackError) && (
         <div
           role="alert"
           className="mt-5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-800"
         >
-          <p>{fieldErrors.form}</p>
+          <p>{fieldErrors.form ?? oauthCallbackError}</p>
           {needsVerification && (
             <p className="mt-1.5">
               <Link

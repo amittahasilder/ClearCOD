@@ -4,6 +4,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 
 import { AuthShell } from "@/components/auth/auth-shell";
+import { LogoutButton } from "@/components/auth/logout-button";
 import { OnboardingForm } from "@/components/onboarding/onboarding-form";
 import {
   listAuthorizedOrganizations,
@@ -53,6 +54,15 @@ export default async function OnboardingPage() {
 
   return (
     <AuthShell wide>
+      <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs shadow-2xs dark:border-slate-800 dark:bg-[#0D1B30]">
+        <Link
+          href="/account"
+          className="font-medium text-[#1D4ED8] hover:underline focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8] dark:text-blue-400"
+        >
+          Account Profile
+        </Link>
+        <LogoutButton />
+      </div>
       {lookupError ? (
         <div
           role="alert"
