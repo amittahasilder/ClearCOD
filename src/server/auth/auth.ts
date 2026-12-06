@@ -15,6 +15,7 @@ import {
   EmailProviderError,
   resolveTokenExpirations,
 } from "@/server/email/service";
+import { evaluateOnlineSandboxPolicy } from "@/server/security/online-sandbox-policy";
 
 function resolveAuthConfig() {
   const secret = (process.env.BETTER_AUTH_SECRET ?? "").trim();
@@ -43,9 +44,13 @@ function resolveAuthConfig() {
     parsedBaseUrl.hostname === "localhost";
 
   // Keep public production registration disabled until production email delivery
-  // and merchant onboarding controls are finalized.
+  // and merchant onboarding controls are finalized. Multi-factor verified online
+  // sandbox mode enables registration ONLY for explicitly allowlisted test emails.
   const isLocalDevOnly =
     process.env.NODE_ENV !== "production" && isLoopbackHost;
+  const isVerifiedOnlineSandbox = evaluateOnlineSandboxPolicy(
+    process.env,
+  ).enabled;
 
   const tokenExpirations = resolveTokenExpirations(process.env);
 
@@ -54,6 +59,7 @@ function resolveAuthConfig() {
     baseURL: parsedBaseUrl.origin,
     trustedOrigins: [parsedBaseUrl.origin],
     isLocalDevOnly,
+    isVerifiedOnlineSandbox,
     useSecureCookies: parsedBaseUrl.protocol === "https:",
     tokenExpirations,
   };
@@ -81,8 +87,9 @@ function createAuthInstance() {
       maxPasswordLength: MAX_PASSWORD_LENGTH,
       // Always require verified email addresses before creating ordinary sessions.
       requireEmailVerification: true,
-      // Public production sign-up remains disabled outside local loopback dev.
-      disableSignUp: !cfg.isLocalDevOnly,
+      // Public production sign-up remains disabled outside local loopback dev
+      // or multi-factor verified online sandbox mode (email allowlist enforced).
+      disableSignUp: !(cfg.isLocalDevOnly || cfg.isVerifiedOnlineSandbox),
       autoSignIn: false,
       resetPasswordTokenExpiresIn: cfg.tokenExpirations.passwordResetExpiresIn,
       revokeSessionsOnPasswordReset: true,

@@ -12,6 +12,7 @@ import {
   LanguageSelector,
   ThemeToggle,
 } from "@/components/ui/preferences-controls";
+import { SandboxBanner } from "@/components/ui/sandbox-banner";
 import type { TranslationDictionary } from "@/lib/i18n";
 import { type OrganizationRole } from "@/lib/organizations/validation";
 import { roleHasPermission } from "@/lib/rbac/permissions";
@@ -343,6 +344,7 @@ export function DashboardShell({
 
       {/* Main Content Column */}
       <div className="flex min-w-0 flex-1 flex-col">
+        <SandboxBanner />
         {/* Top Dashboard Header */}
         <header className="sticky top-0 z-20 border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-[#0D1B30]">
           <div className="flex h-16 items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">

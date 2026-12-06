@@ -20,6 +20,7 @@ import {
   EmailServiceUnavailableError,
   preflightEmailDelivery,
 } from "@/server/email/service";
+import { isApprovedSandboxUserEmail } from "@/server/security/online-sandbox-policy";
 
 function getTrustedAuthOrigin(): string {
   const raw = (process.env.BETTER_AUTH_URL ?? "").trim();
@@ -234,6 +235,21 @@ async function handleAuthPost(request: Request): Promise<Response> {
       );
     }
 
+    if (
+      (process.env.CLEARCOD_ONLINE_SANDBOX_MODE ?? "").trim().toLowerCase() ===
+        "true" &&
+      !isApprovedSandboxUserEmail(emailCheck.normalized, process.env)
+    ) {
+      return NextResponse.json(
+        {
+          code: "SANDBOX_ACCESS_RESTRICTED",
+          message:
+            "This isolated online sandbox is restricted to approved test accounts.",
+        },
+        { status: 403 },
+      );
+    }
+
     const passwordError = validatePasswordStrength(password);
     if (passwordError) {
       return NextResponse.json({ message: passwordError }, { status: 400 });
@@ -309,6 +325,21 @@ async function handleAuthPost(request: Request): Promise<Response> {
       );
     }
 
+    if (
+      (process.env.CLEARCOD_ONLINE_SANDBOX_MODE ?? "").trim().toLowerCase() ===
+        "true" &&
+      !isApprovedSandboxUserEmail(emailCheck.normalized, process.env)
+    ) {
+      return NextResponse.json(
+        {
+          code: "SANDBOX_ACCESS_RESTRICTED",
+          message:
+            "This isolated online sandbox is restricted to approved test accounts.",
+        },
+        { status: 403 },
+      );
+    }
+
     const rawCallbackUrl =
       typeof parsed.callbackURL === "string" ? parsed.callbackURL.trim() : "";
     if (
@@ -374,6 +405,21 @@ async function handleAuthPost(request: Request): Promise<Response> {
       return NextResponse.json(
         { message: "Enter a valid email address." },
         { status: 400 },
+      );
+    }
+
+    if (
+      (process.env.CLEARCOD_ONLINE_SANDBOX_MODE ?? "").trim().toLowerCase() ===
+        "true" &&
+      !isApprovedSandboxUserEmail(emailCheck.normalized, process.env)
+    ) {
+      return NextResponse.json(
+        {
+          code: "SANDBOX_ACCESS_RESTRICTED",
+          message:
+            "This isolated online sandbox is restricted to approved test accounts.",
+        },
+        { status: 403 },
       );
     }
 

@@ -1,3 +1,5 @@
+import { evaluateOnlineSandboxPolicy } from "../security/online-sandbox-policy.ts";
+
 export type LegacyAllocationReleasePolicyResult =
   | {
       readonly allowed: true;
@@ -22,9 +24,10 @@ export type LegacyAllocationReleasePolicyResult =
  */
 export function evaluateLegacyAllocationReleasePolicy(
   nodeEnv: string | undefined,
+  verifiedOnlineSandbox = false,
 ): LegacyAllocationReleasePolicyResult {
   const normalizedEnv = (nodeEnv ?? "").trim().toLowerCase();
-  if (normalizedEnv === "production") {
+  if (normalizedEnv === "production" && !verifiedOnlineSandbox) {
     return {
       allowed: false,
       code: "LEGACY_ALLOCATION_DISABLED_IN_PRODUCTION",
@@ -37,5 +40,9 @@ export function evaluateLegacyAllocationReleasePolicy(
 }
 
 export function resolveServerLegacyAllocationReleasePolicy(): LegacyAllocationReleasePolicyResult {
-  return evaluateLegacyAllocationReleasePolicy(process.env.NODE_ENV);
+  const sandbox = evaluateOnlineSandboxPolicy(process.env);
+  return evaluateLegacyAllocationReleasePolicy(
+    process.env.NODE_ENV,
+    sandbox.enabled,
+  );
 }

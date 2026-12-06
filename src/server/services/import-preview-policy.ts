@@ -1,6 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
+import { evaluateOnlineSandboxPolicy } from "../security/online-sandbox-policy.ts";
+
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -26,6 +28,8 @@ export interface SyntheticImportPolicyInput {
   readonly allowedOrgIdsEnv: string | undefined;
   readonly allowlistFileOrgIds?: readonly string[];
   readonly organizationId: string;
+  readonly verifiedOnlineSandbox?: boolean;
+  readonly allowAllSandboxOrgs?: boolean;
 }
 
 function parseAllowedUuidSet(
@@ -61,7 +65,8 @@ export function evaluateSyntheticImportPolicy(
   input: SyntheticImportPolicyInput,
 ): SyntheticImportPolicyResult {
   const envName = (input.nodeEnv ?? "").trim().toLowerCase();
-  if (envName === "production") {
+  const isVerifiedSandbox = input.verifiedOnlineSandbox === true;
+  if (envName === "production" && !isVerifiedSandbox) {
     return {
       allowed: false,
       code: "SYNTHETIC_IMPORT_DISABLED_IN_PRODUCTION",
@@ -96,7 +101,10 @@ export function evaluateSyntheticImportPolicy(
     input.allowedOrgIdsEnv,
     input.allowlistFileOrgIds,
   );
-  if (!allowedSet.has(normalizedOrgId)) {
+  if (
+    !allowedSet.has(normalizedOrgId) &&
+    !(isVerifiedSandbox && input.allowAllSandboxOrgs === true)
+  ) {
     return {
       allowed: false,
       code: "WORKSPACE_NOT_APPROVED_FOR_SYNTHETIC_IMPORT",
@@ -148,6 +156,7 @@ export function resolveServerSyntheticImportPolicy(
   organizationId: string,
 ): SyntheticImportPolicyResult {
   const nodeEnv = process.env.NODE_ENV;
+  const sandboxPolicy = evaluateOnlineSandboxPolicy(process.env);
   const allowlistFileOrgIds =
     (nodeEnv ?? "").trim().toLowerCase() === "production"
       ? []
@@ -161,5 +170,10 @@ export function resolveServerSyntheticImportPolicy(
     allowedOrgIdsEnv: process.env.CLEARCOD_SYNTHETIC_IMPORT_ALLOWED_ORG_IDS,
     allowlistFileOrgIds,
     organizationId,
+    verifiedOnlineSandbox: sandboxPolicy.enabled,
+    allowAllSandboxOrgs:
+      (process.env.CLEARCOD_SANDBOX_ALLOW_ALL_SYNTHETIC_ORGS ?? "")
+        .trim()
+        .toLowerCase() === "true",
   });
 }
