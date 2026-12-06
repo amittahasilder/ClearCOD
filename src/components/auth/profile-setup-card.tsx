@@ -87,28 +87,28 @@ export function ProfileSetupCard({
   return (
     <section
       aria-labelledby="profile-setup-heading"
-      className="mt-6 rounded-xl border border-slate-200 bg-slate-50/80 p-5"
+      className="mt-6 rounded-xl border border-slate-200 bg-slate-50/80 p-5 dark:border-slate-800 dark:bg-[#0A1628]"
     >
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-wider text-[#1D4ED8]">
+          <p className="text-xs font-semibold uppercase tracking-wider text-[#1D4ED8] dark:text-blue-400">
             Application Profile
           </p>
           <h2
             id="profile-setup-heading"
-            className="mt-1 text-base font-semibold text-[#0B1B34]"
+            className="mt-1 text-base font-semibold text-[#0B1B34] dark:text-white"
           >
             {mapped
               ? "Application profile is ready"
               : "Complete your application profile setup"}
           </h2>
-          <p className="mt-1 text-xs leading-5 text-slate-600">
+          <p className="mt-1 text-xs leading-5 text-slate-600 dark:text-slate-300">
             {mapped
-              ? "Your verified sign-in account is securely mapped to a ClearCOD domain profile. Organization creation and team roles will be enabled in the next milestone."
+              ? "Your verified sign-in account is securely mapped to your ClearCOD domain profile for workspace and team access."
               : "Link your verified sign-in account to a ClearCOD application profile. This creates your personal profile only—no organization or business role is assigned yet."}
           </p>
           {mapped && profileCreatedAt && (
-            <p className="mt-2 font-mono text-xs text-slate-500">
+            <p className="mt-2 font-mono text-xs text-slate-500 dark:text-slate-400">
               Profile initialized: {formatUtcTimestamp(profileCreatedAt)}
             </p>
           )}

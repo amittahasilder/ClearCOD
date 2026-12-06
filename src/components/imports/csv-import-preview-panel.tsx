@@ -313,7 +313,7 @@ export function CsvImportPreviewPanel({
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="space-y-1">
             <p className="font-semibold uppercase tracking-wider text-amber-900">
-              Development Test Format Only — Preview &amp; Atomic Source Import (Step 08B.2)
+              Synthetic Test Format Only — Preview &amp; Atomic Source Import
             </p>
             <p className="leading-5 text-amber-900">
               <span className="font-semibold">

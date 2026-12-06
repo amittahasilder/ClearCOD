@@ -645,105 +645,103 @@ export async function getSettlementBatchDetail(
         );
       }
 
-      const [itemsRes, allocsRes, auditsRes] = await Promise.all([
-        client.query<{
-          id: string;
-          shipment_id: string;
-          consignment_id: string;
-          shipment_status: string;
-          provenance_class: SettlementProvenanceClass;
-          business_event_key: string | null;
-          reconciliation_result_row_id: string | null;
-          import_source_row_id: string | null;
-          source_row_number: number | null;
-          classification: string | null;
-          expected_cod_poisha: string;
-          expected_delivery_charge_poisha: string;
-          expected_return_charge_poisha: string;
-          expected_other_charge_poisha: string;
-          expected_adjustment_poisha: string;
-          expected_net_poisha: string | null;
-          courier_reported_net_poisha: string | null;
-          signed_variance_poisha: string | null;
-          created_at: Date | string;
-        }>(
-          `SELECT si.id,
-                  si.shipment_id,
-                  s.consignment_id,
-                  s.status AS shipment_status,
-                  si.provenance_class,
-                  si.business_event_key,
-                  si.reconciliation_result_row_id,
-                  si.import_source_row_id,
-                  rrr.source_row_number,
-                  rrr.classification,
-                  si.expected_cod_poisha::text AS expected_cod_poisha,
-                  si.expected_delivery_charge_poisha::text AS expected_delivery_charge_poisha,
-                  si.expected_return_charge_poisha::text AS expected_return_charge_poisha,
-                  si.expected_other_charge_poisha::text AS expected_other_charge_poisha,
-                  si.expected_adjustment_poisha::text AS expected_adjustment_poisha,
-                  si.expected_net_poisha::text AS expected_net_poisha,
-                  si.courier_reported_net_poisha::text AS courier_reported_net_poisha,
-                  si.signed_variance_poisha::text AS signed_variance_poisha,
-                  si.created_at
-             FROM public.settlement_items AS si
-             JOIN public.shipments AS s
-               ON s.organization_id = si.organization_id
-              AND s.id = si.shipment_id
-             LEFT JOIN public.reconciliation_result_rows AS rrr
-               ON rrr.organization_id = si.organization_id
-              AND rrr.id = si.reconciliation_result_row_id
-            WHERE si.organization_id = $1
-              AND si.settlement_batch_id = $2
-            ORDER BY COALESCE(rrr.source_row_number, 0) ASC, si.created_at ASC, si.id ASC`,
-          [organization.id, cleanId],
-        ),
-        client.query<{
-          id: string;
-          receipt_id: string;
-          receipt_reference: string;
-          received_date: string;
-          payment_channel: string;
-          allocated_poisha: string;
-          status: string;
-          created_at: Date | string;
-        }>(
-          `SELECT ra.id,
-                  ra.receipt_id,
-                  r.reference AS receipt_reference,
-                  r.received_date::text AS received_date,
-                  r.payment_channel,
-                  ra.allocated_poisha::text AS allocated_poisha,
-                  ra.status,
-                  ra.created_at
-             FROM public.receipt_allocations AS ra
-             JOIN public.receipts AS r
-               ON r.organization_id = ra.organization_id
-              AND r.id = ra.receipt_id
-            WHERE ra.organization_id = $1
-              AND ra.settlement_batch_id = $2
-            ORDER BY ra.created_at DESC, ra.id DESC`,
-          [organization.id, cleanId],
-        ),
-        client.query<{
-          id: string;
-          action: string;
-          actor_user_id: string | null;
-          request_id: string | null;
-          created_at: Date | string;
-        }>(
-          `SELECT id, action, actor_user_id, request_id, created_at
-             FROM public.audit_logs
-            WHERE organization_id = $1
-              AND (
-                (entity_type = 'settlement_batch' AND entity_id = $2)
-                OR (entity_type = 'receipt_allocation' AND after_state->>'settlementBatchId' = $2::text)
-              )
-            ORDER BY created_at DESC
-            LIMIT 25`,
-          [organization.id, cleanId],
-        ),
-      ]);
+      const itemsRes = await client.query<{
+        id: string;
+        shipment_id: string;
+        consignment_id: string;
+        shipment_status: string;
+        provenance_class: SettlementProvenanceClass;
+        business_event_key: string | null;
+        reconciliation_result_row_id: string | null;
+        import_source_row_id: string | null;
+        source_row_number: number | null;
+        classification: string | null;
+        expected_cod_poisha: string;
+        expected_delivery_charge_poisha: string;
+        expected_return_charge_poisha: string;
+        expected_other_charge_poisha: string;
+        expected_adjustment_poisha: string;
+        expected_net_poisha: string | null;
+        courier_reported_net_poisha: string | null;
+        signed_variance_poisha: string | null;
+        created_at: Date | string;
+      }>(
+        `SELECT si.id,
+                si.shipment_id,
+                s.consignment_id,
+                s.status AS shipment_status,
+                si.provenance_class,
+                si.business_event_key,
+                si.reconciliation_result_row_id,
+                si.import_source_row_id,
+                rrr.source_row_number,
+                rrr.classification,
+                si.expected_cod_poisha::text AS expected_cod_poisha,
+                si.expected_delivery_charge_poisha::text AS expected_delivery_charge_poisha,
+                si.expected_return_charge_poisha::text AS expected_return_charge_poisha,
+                si.expected_other_charge_poisha::text AS expected_other_charge_poisha,
+                si.expected_adjustment_poisha::text AS expected_adjustment_poisha,
+                si.expected_net_poisha::text AS expected_net_poisha,
+                si.courier_reported_net_poisha::text AS courier_reported_net_poisha,
+                si.signed_variance_poisha::text AS signed_variance_poisha,
+                si.created_at
+           FROM public.settlement_items AS si
+           JOIN public.shipments AS s
+             ON s.organization_id = si.organization_id
+            AND s.id = si.shipment_id
+           LEFT JOIN public.reconciliation_result_rows AS rrr
+             ON rrr.organization_id = si.organization_id
+            AND rrr.id = si.reconciliation_result_row_id
+          WHERE si.organization_id = $1
+            AND si.settlement_batch_id = $2
+          ORDER BY COALESCE(rrr.source_row_number, 0) ASC, si.created_at ASC, si.id ASC`,
+        [organization.id, cleanId],
+      );
+      const allocsRes = await client.query<{
+        id: string;
+        receipt_id: string;
+        receipt_reference: string;
+        received_date: string;
+        payment_channel: string;
+        allocated_poisha: string;
+        status: string;
+        created_at: Date | string;
+      }>(
+        `SELECT ra.id,
+                ra.receipt_id,
+                r.reference AS receipt_reference,
+                r.received_date::text AS received_date,
+                r.payment_channel,
+                ra.allocated_poisha::text AS allocated_poisha,
+                ra.status,
+                ra.created_at
+           FROM public.receipt_allocations AS ra
+           JOIN public.receipts AS r
+             ON r.organization_id = ra.organization_id
+            AND r.id = ra.receipt_id
+          WHERE ra.organization_id = $1
+            AND ra.settlement_batch_id = $2
+          ORDER BY ra.created_at DESC, ra.id DESC`,
+        [organization.id, cleanId],
+      );
+      const auditsRes = await client.query<{
+        id: string;
+        action: string;
+        actor_user_id: string | null;
+        request_id: string | null;
+        created_at: Date | string;
+      }>(
+        `SELECT id, action, actor_user_id, request_id, created_at
+           FROM public.audit_logs
+          WHERE organization_id = $1
+            AND (
+              (entity_type = 'settlement_batch' AND entity_id = $2)
+              OR (entity_type = 'receipt_allocation' AND after_state->>'settlementBatchId' = $2::text)
+            )
+          ORDER BY created_at DESC
+          LIMIT 25`,
+        [organization.id, cleanId],
+      );
 
       let sumExpected = ZERO;
       const items: SettlementItemDetailDto[] = itemsRes.rows.map((r) => {
@@ -931,48 +929,46 @@ async function queryProvenanceBucket(
   organizationId: string,
   provenanceClass: SettlementProvenanceClass,
 ): Promise<SettlementProvenanceBucketSummary> {
-  const [batchRes, itemRes, allocRes] = await Promise.all([
-    client.query<{
-      batch_count: number;
-      reported_poisha: string;
-      eligible_positive_poisha: string;
-      positive_count: number;
-    }>(
-      `SELECT count(*)::int AS batch_count,
-              COALESCE(SUM(courier_reported_settlement_poisha::numeric), 0)::text AS reported_poisha,
-              COALESCE(SUM(CASE WHEN courier_reported_settlement_poisha > 0 THEN courier_reported_settlement_poisha::numeric ELSE 0 END), 0)::text AS eligible_positive_poisha,
-              count(*) FILTER (WHERE courier_reported_settlement_poisha > 0)::int AS positive_count
-         FROM public.settlement_batches
-        WHERE organization_id = $1
-          AND provenance_class = $2`,
-      [organizationId, provenanceClass],
-    ),
-    client.query<{ item_count: number; expected_poisha: string }>(
-      `SELECT count(*)::int AS item_count,
-              COALESCE(SUM(
-                expected_cod_poisha::numeric
-                - expected_delivery_charge_poisha::numeric
-                - expected_return_charge_poisha::numeric
-                - expected_other_charge_poisha::numeric
-                + expected_adjustment_poisha::numeric
-              ), 0)::text AS expected_poisha
-         FROM public.settlement_items
-        WHERE organization_id = $1
-          AND provenance_class = $2`,
-      [organizationId, provenanceClass],
-    ),
-    client.query<{ allocated_poisha: string }>(
-      `SELECT COALESCE(SUM(ra.allocated_poisha::numeric), 0)::text AS allocated_poisha
-         FROM public.receipt_allocations AS ra
-         JOIN public.settlement_batches AS b
-           ON b.organization_id = ra.organization_id
-          AND b.id = ra.settlement_batch_id
-        WHERE ra.organization_id = $1
-          AND ra.status = 'ACTIVE'
-          AND b.provenance_class = $2`,
-      [organizationId, provenanceClass],
-    ),
-  ]);
+  const batchRes = await client.query<{
+    batch_count: number;
+    reported_poisha: string;
+    eligible_positive_poisha: string;
+    positive_count: number;
+  }>(
+    `SELECT count(*)::int AS batch_count,
+            COALESCE(SUM(courier_reported_settlement_poisha::numeric), 0)::text AS reported_poisha,
+            COALESCE(SUM(CASE WHEN courier_reported_settlement_poisha > 0 THEN courier_reported_settlement_poisha::numeric ELSE 0 END), 0)::text AS eligible_positive_poisha,
+            count(*) FILTER (WHERE courier_reported_settlement_poisha > 0)::int AS positive_count
+       FROM public.settlement_batches
+      WHERE organization_id = $1
+        AND provenance_class = $2`,
+    [organizationId, provenanceClass],
+  );
+  const itemRes = await client.query<{ item_count: number; expected_poisha: string }>(
+    `SELECT count(*)::int AS item_count,
+            COALESCE(SUM(
+              expected_cod_poisha::numeric
+              - expected_delivery_charge_poisha::numeric
+              - expected_return_charge_poisha::numeric
+              - expected_other_charge_poisha::numeric
+              + expected_adjustment_poisha::numeric
+            ), 0)::text AS expected_poisha
+       FROM public.settlement_items
+      WHERE organization_id = $1
+        AND provenance_class = $2`,
+    [organizationId, provenanceClass],
+  );
+  const allocRes = await client.query<{ allocated_poisha: string }>(
+    `SELECT COALESCE(SUM(ra.allocated_poisha::numeric), 0)::text AS allocated_poisha
+       FROM public.receipt_allocations AS ra
+       JOIN public.settlement_batches AS b
+         ON b.organization_id = ra.organization_id
+        AND b.id = ra.settlement_batch_id
+      WHERE ra.organization_id = $1
+        AND ra.status = 'ACTIVE'
+        AND b.provenance_class = $2`,
+    [organizationId, provenanceClass],
+  );
 
   const batchCount = batchRes.rows[0]?.batch_count ?? 0;
   const itemCount = itemRes.rows[0]?.item_count ?? 0;
@@ -1042,17 +1038,15 @@ export async function getSettlementsWorkspaceOverview(
         organization.id,
       );
 
-      const [syntheticSummary, legacySummary, couriersRes] = await Promise.all([
-        queryProvenanceBucket(client, organization.id, "SYNTHETIC_TEST"),
-        queryProvenanceBucket(client, organization.id, "LEGACY_UNCLASSIFIED"),
-        client.query<{ id: string; code: string; display_name: string }>(
-          `SELECT id, code, display_name
-             FROM public.couriers
-            WHERE organization_id = $1
-            ORDER BY display_name ASC`,
-          [organization.id],
-        ),
-      ]);
+      const syntheticSummary = await queryProvenanceBucket(client, organization.id, "SYNTHETIC_TEST");
+      const legacySummary = await queryProvenanceBucket(client, organization.id, "LEGACY_UNCLASSIFIED");
+      const couriersRes = await client.query<{ id: string; code: string; display_name: string }>(
+        `SELECT id, code, display_name
+           FROM public.couriers
+          WHERE organization_id = $1
+          ORDER BY display_name ASC`,
+        [organization.id],
+      );
 
       let eligibleSnapshots: EligibleSnapshotOptionDto[] = [];
       if (canWrite && syntheticPolicy.allowed) {

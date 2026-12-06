@@ -197,6 +197,7 @@ function NavList({
             <Link
               key={item.id}
               href={item.href}
+              prefetch={false}
               onClick={onNavigate}
               aria-current={isCurrent ? "page" : undefined}
               className={
@@ -325,6 +326,7 @@ export function DashboardShell({
           <div className="mt-3 flex items-center gap-3">
             <Link
               href="/account"
+              prefetch={false}
               className="font-medium text-blue-300 hover:text-white hover:underline focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-400"
             >
               {t.common.account}

@@ -87,15 +87,15 @@ export function OnboardingForm() {
   }
 
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs sm:p-8">
+    <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs sm:p-8 dark:border-slate-800 dark:bg-[#0D1B30]">
       <div>
-        <p className="text-xs font-semibold uppercase tracking-widest text-[#1D4ED8]">
+        <p className="text-xs font-semibold uppercase tracking-wider text-[#1D4ED8] dark:text-blue-400">
           Workspace Onboarding
         </p>
-        <h1 className="mt-2 text-2xl font-semibold tracking-tight text-[#0B1B34]">
+        <h1 className="mt-2 text-2xl font-semibold tracking-tight text-[#0B1B34] dark:text-white">
           Create your business workspace
         </h1>
-        <p className="mt-2 text-sm leading-6 text-slate-600">
+        <p className="mt-2 text-sm leading-6 text-slate-600 dark:text-slate-300">
           Set up your initial ClearCOD merchant workspace for COD settlement
           reconciliation in Bangladesh. Your verified account will be assigned
           as the initial workspace owner.
@@ -225,14 +225,15 @@ export function OnboardingForm() {
           )}
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs leading-5 text-slate-600">
-          <p className="font-semibold text-[#0B1B34]">
-            Single Initial Workspace Scope
+        <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs leading-5 text-slate-600 dark:border-slate-800 dark:bg-[#0A1628] dark:text-slate-300">
+          <p className="font-semibold text-[#0B1B34] dark:text-white">
+            Isolated Multi-Tenant Workspace
           </p>
           <p className="mt-1">
-            Each verified account can create one initial self-service business
-            workspace in this milestone. Multi-workspace switching and team
-            invitations will be added in upcoming milestones.
+            Your workspace starts with strict tenant isolation (PostgreSQL FORCE
+            RLS), integer-poisha COD accounting, and role-based access control
+            for orders, couriers, shipments, reconciliation, settlements,
+            receipts, and financial reports.
           </p>
         </div>
 

@@ -262,7 +262,7 @@ export function SettlementsListPanel({
         className="rounded-2xl border border-amber-300 bg-amber-50/90 px-4 py-3 text-xs leading-5 text-amber-950"
       >
         <p className="font-semibold text-amber-950">
-          Synthetic Test Isolation & Non-Payment Disclaimer (Step 10A)
+          Synthetic Test Isolation &amp; Non-Payment Disclaimer
         </p>
         <p className="mt-1 text-amber-900">{syntheticNotice}</p>
       </div>

@@ -162,7 +162,7 @@ export function ReceiptsListPanel({
         className="rounded-2xl border border-amber-300 bg-amber-50/90 px-4 py-3 text-xs leading-5 text-amber-950"
       >
         <p className="font-semibold">
-          Synthetic Test Receipt Isolation & Attested Record Notice (Step 10B)
+          Synthetic Test Receipt Isolation &amp; Attested Record Notice
         </p>
         <p className="mt-1 text-amber-900">{syntheticNotice}</p>
       </div>

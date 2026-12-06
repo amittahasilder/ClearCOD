@@ -23,6 +23,7 @@ import { getAppDbPool } from "@/server/db/app-db";
 import {
   getAuthenticatedDomainIdentity,
   IdentityMappingError,
+  resolveVerifiedAuthSession,
   type DomainUserIdentity,
   type VerifiedAuthSession,
 } from "@/server/services/user-identity";
@@ -238,80 +239,177 @@ async function requireVerifiedMappedIdentity(requestHeaders: Headers): Promise<{
  */
 export async function listAuthorizedOrganizations(
   requestHeaders: Headers,
+  preResolved?: {
+    readonly session: VerifiedAuthSession;
+    readonly identity: DomainUserIdentity;
+  },
 ): Promise<{
   readonly session: VerifiedAuthSession;
   readonly identity: DomainUserIdentity;
   readonly allMemberships: readonly UserOrganizationMembershipSummary[];
   readonly activeWorkspaces: readonly UserOrganizationMembershipSummary[];
 }> {
-  const { session, identity } =
-    await requireVerifiedMappedIdentity(requestHeaders);
   const pool = getAppDbPool();
+  let session: VerifiedAuthSession;
+  let identity: DomainUserIdentity;
+  let result: { rows: ListOrgRow[] };
 
-  try {
-    const result = await pool.query<ListOrgRow>(
-      `SELECT organization_id,
-              organization_name,
-              organization_slug,
-              currency_code,
-              timezone,
-              organization_is_active,
-              membership_id,
-              membership_role,
-              membership_status,
-              membership_created_at
-         FROM public.list_authenticated_user_organizations($1)`,
-      [session.authUserId],
-    );
-
-    const allMemberships: UserOrganizationMembershipSummary[] = [];
-    for (const row of result.rows) {
-      if (
-        !isOrganizationRole(row.membership_role) ||
-        !isMembershipStatus(row.membership_status)
-      ) {
-        continue;
+  if (preResolved) {
+    session = preResolved.session;
+    identity = preResolved.identity;
+    if (!identity.isActive) {
+      throw new OrganizationServiceError(
+        "FORBIDDEN_ORGANIZATION",
+        403,
+        "Your application profile is inactive.",
+      );
+    }
+    try {
+      result = await pool.query<ListOrgRow>(
+        `SELECT organization_id,
+                organization_name,
+                organization_slug,
+                currency_code,
+                timezone,
+                organization_is_active,
+                membership_id,
+                membership_role,
+                membership_status,
+                membership_created_at
+           FROM public.list_authenticated_user_organizations($1)`,
+        [session.authUserId],
+      );
+    } catch (error) {
+      if (error instanceof OrganizationServiceError) {
+        throw error;
       }
-      allMemberships.push({
-        organization: {
-          id: row.organization_id,
-          name: row.organization_name,
-          slug: row.organization_slug,
-          country: "BD",
-          currencyCode: row.currency_code.trim(),
-          timezone: row.timezone,
-          isActive: row.organization_is_active,
-        },
-        membership: {
-          id: row.membership_id,
-          organizationId: row.organization_id,
-          role: row.membership_role,
-          status: row.membership_status,
-          createdAt: toIsoString(row.membership_created_at),
-        },
-      });
+      throw new OrganizationServiceError(
+        "ORGANIZATION_SERVICE_ERROR",
+        500,
+        "Unable to retrieve workspace memberships right now.",
+      );
+    }
+  } else {
+    try {
+      session = await resolveVerifiedAuthSession(requestHeaders);
+    } catch (error) {
+      rethrowIdentityError(error);
     }
 
-    const activeWorkspaces = allMemberships.filter(
-      (m) => m.membership.status === "ACTIVE" && m.organization.isActive,
-    );
+    // Fetch domain identity and workspace memberships concurrently on separate pooled connections
+    let idRow:
+      | {
+          readonly domain_user_id: string;
+          readonly domain_email: string;
+          readonly domain_full_name: string;
+          readonly domain_is_active: boolean;
+          readonly domain_created_at: Date | string;
+        }
+      | undefined;
 
-    return {
-      session,
-      identity,
-      allMemberships,
-      activeWorkspaces,
+    try {
+      const [idRes, orgRes] = await Promise.all([
+        pool.query<{
+          domain_user_id: string;
+          domain_email: string;
+          domain_full_name: string;
+          domain_is_active: boolean;
+          domain_created_at: Date | string;
+        }>(
+          `SELECT domain_user_id, domain_email, domain_full_name, domain_is_active, domain_created_at
+             FROM public.get_authenticated_user_identity($1)`,
+          [session.authUserId],
+        ),
+        pool.query<ListOrgRow>(
+          `SELECT organization_id,
+                  organization_name,
+                  organization_slug,
+                  currency_code,
+                  timezone,
+                  organization_is_active,
+                  membership_id,
+                  membership_role,
+                  membership_status,
+                  membership_created_at
+             FROM public.list_authenticated_user_organizations($1)`,
+          [session.authUserId],
+        ),
+      ]);
+      idRow = idRes.rows[0];
+      result = orgRes;
+    } catch (error) {
+      if (error instanceof OrganizationServiceError) {
+        throw error;
+      }
+      throw new OrganizationServiceError(
+        "ORGANIZATION_SERVICE_ERROR",
+        500,
+        "Unable to retrieve workspace memberships right now.",
+      );
+    }
+
+    if (!idRow) {
+      throw new OrganizationServiceError(
+        "DOMAIN_IDENTITY_REQUIRED",
+        403,
+        "Complete application profile setup on your account page before continuing.",
+      );
+    }
+    if (!idRow.domain_is_active) {
+      throw new OrganizationServiceError(
+        "FORBIDDEN_ORGANIZATION",
+        403,
+        "Your application profile is inactive.",
+      );
+    }
+
+    identity = {
+      domainUserId: idRow.domain_user_id,
+      email: idRow.domain_email,
+      fullName: idRow.domain_full_name,
+      isActive: idRow.domain_is_active,
+      createdAt: toIsoString(idRow.domain_created_at),
     };
-  } catch (error) {
-    if (error instanceof OrganizationServiceError) {
-      throw error;
-    }
-    throw new OrganizationServiceError(
-      "ORGANIZATION_SERVICE_ERROR",
-      500,
-      "Unable to retrieve workspace memberships right now.",
-    );
   }
+
+  const allMemberships: UserOrganizationMembershipSummary[] = [];
+  for (const row of result.rows) {
+    if (
+      !isOrganizationRole(row.membership_role) ||
+      !isMembershipStatus(row.membership_status)
+    ) {
+      continue;
+    }
+    allMemberships.push({
+      organization: {
+        id: row.organization_id,
+        name: row.organization_name,
+        slug: row.organization_slug,
+        country: "BD",
+        currencyCode: row.currency_code.trim(),
+        timezone: row.timezone,
+        isActive: row.organization_is_active,
+      },
+      membership: {
+        id: row.membership_id,
+        organizationId: row.organization_id,
+        role: row.membership_role,
+        status: row.membership_status,
+        createdAt: toIsoString(row.membership_created_at),
+      },
+    });
+  }
+
+  const activeWorkspaces = allMemberships.filter(
+    (m) => m.membership.status === "ACTIVE" && m.organization.isActive,
+  );
+
+  return {
+    session,
+    identity,
+    allMemberships,
+    activeWorkspaces,
+  };
 }
 
 /**

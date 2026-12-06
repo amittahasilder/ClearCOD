@@ -214,24 +214,22 @@ export async function listCouriersForOrganization(
       }
 
       const whereSql = conditions.join(" AND ");
-      const [summaryRes, countRes] = await Promise.all([
-        client.query<{
-          total_cnt: number;
-          active_cnt: number;
-          inactive_cnt: number;
-        }>(
-          `SELECT count(*)::int AS total_cnt,
-                  count(*) FILTER (WHERE is_active)::int AS active_cnt,
-                  count(*) FILTER (WHERE NOT is_active)::int AS inactive_cnt
-             FROM public.couriers
-            WHERE organization_id = $1`,
-          [organization.id],
-        ),
-        client.query<{ cnt: number }>(
-          `SELECT count(*)::int AS cnt FROM public.couriers AS c WHERE ${whereSql}`,
-          params,
-        ),
-      ]);
+      const summaryRes = await client.query<{
+        total_cnt: number;
+        active_cnt: number;
+        inactive_cnt: number;
+      }>(
+        `SELECT count(*)::int AS total_cnt,
+                count(*) FILTER (WHERE is_active)::int AS active_cnt,
+                count(*) FILTER (WHERE NOT is_active)::int AS inactive_cnt
+           FROM public.couriers
+          WHERE organization_id = $1`,
+        [organization.id],
+      );
+      const countRes = await client.query<{ cnt: number }>(
+        `SELECT count(*)::int AS cnt FROM public.couriers AS c WHERE ${whereSql}`,
+        params,
+      );
 
       const total = countRes.rows[0]?.cnt ?? 0;
       const summary: CourierSummaryCounts = {

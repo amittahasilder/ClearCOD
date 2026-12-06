@@ -80,9 +80,9 @@ export function RegisterForm() {
         <h1 className="mt-2 text-2xl font-semibold tracking-tight text-[#0B1B34]">
           Create your account
         </h1>
-        <p className="mt-2 text-sm text-slate-600">
-          Set up your local development authentication profile. Organization
-          onboarding and financial data will be connected in a later milestone.
+        <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
+          Set up your local development authentication profile. After email
+          verification, create your merchant workspace to access ClearCOD.
         </p>
       </div>
 

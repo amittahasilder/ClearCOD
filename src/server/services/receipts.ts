@@ -661,51 +661,49 @@ export async function getReceiptDetail(
         );
       }
 
-      const [allocsRes, auditsRes] = await Promise.all([
-        client.query<{
-          id: string;
-          settlement_batch_id: string;
-          external_batch_ref: string;
-          statement_date: string;
-          allocated_poisha: string;
-          status: string;
-          created_at: Date | string;
-        }>(
-          `SELECT ra.id,
-                  ra.settlement_batch_id,
-                  b.external_batch_ref,
-                  b.statement_date::text AS statement_date,
-                  ra.allocated_poisha::text AS allocated_poisha,
-                  ra.status,
-                  ra.created_at
-             FROM public.receipt_allocations AS ra
-             JOIN public.settlement_batches AS b
-               ON b.organization_id = ra.organization_id
-              AND b.id = ra.settlement_batch_id
-            WHERE ra.organization_id = $1
-              AND ra.receipt_id = $2
-            ORDER BY ra.created_at DESC, ra.id DESC`,
-          [organization.id, cleanId],
-        ),
-        client.query<{
-          id: string;
-          action: string;
-          actor_user_id: string | null;
-          request_id: string | null;
-          created_at: Date | string;
-        }>(
-          `SELECT id, action, actor_user_id, request_id, created_at
-             FROM public.audit_logs
-            WHERE organization_id = $1
-              AND (
-                (entity_type = 'receipt' AND entity_id = $2)
-                OR (entity_type = 'receipt_allocation' AND after_state->>'receiptId' = $2::text)
-              )
-            ORDER BY created_at DESC
-            LIMIT 25`,
-          [organization.id, cleanId],
-        ),
-      ]);
+      const allocsRes = await client.query<{
+        id: string;
+        settlement_batch_id: string;
+        external_batch_ref: string;
+        statement_date: string;
+        allocated_poisha: string;
+        status: string;
+        created_at: Date | string;
+      }>(
+        `SELECT ra.id,
+                ra.settlement_batch_id,
+                b.external_batch_ref,
+                b.statement_date::text AS statement_date,
+                ra.allocated_poisha::text AS allocated_poisha,
+                ra.status,
+                ra.created_at
+           FROM public.receipt_allocations AS ra
+           JOIN public.settlement_batches AS b
+             ON b.organization_id = ra.organization_id
+            AND b.id = ra.settlement_batch_id
+          WHERE ra.organization_id = $1
+            AND ra.receipt_id = $2
+          ORDER BY ra.created_at DESC, ra.id DESC`,
+        [organization.id, cleanId],
+      );
+      const auditsRes = await client.query<{
+        id: string;
+        action: string;
+        actor_user_id: string | null;
+        request_id: string | null;
+        created_at: Date | string;
+      }>(
+        `SELECT id, action, actor_user_id, request_id, created_at
+           FROM public.audit_logs
+          WHERE organization_id = $1
+            AND (
+              (entity_type = 'receipt' AND entity_id = $2)
+              OR (entity_type = 'receipt_allocation' AND after_state->>'receiptId' = $2::text)
+            )
+          ORDER BY created_at DESC
+          LIMIT 25`,
+        [organization.id, cleanId],
+      );
 
       let activeAllocated = ZERO;
       const allocations: ReceiptAllocationLinkDto[] = allocsRes.rows.map((a) => {
@@ -772,28 +770,26 @@ async function queryReceiptBucket(
   organizationId: string,
   provenanceClass: ReceiptProvenanceClass,
 ): Promise<ReceiptProvenanceBucketSummary> {
-  const [recRes, allocRes] = await Promise.all([
-    client.query<{ receipt_count: number; amount_poisha: string }>(
-      `SELECT count(*)::int AS receipt_count,
-              COALESCE(SUM(amount_poisha::numeric), 0)::text AS amount_poisha
-         FROM public.receipts
-        WHERE organization_id = $1
-          AND status = 'RECORDED'
-          AND provenance_class = $2`,
-      [organizationId, provenanceClass],
-    ),
-    client.query<{ allocated_poisha: string }>(
-      `SELECT COALESCE(SUM(ra.allocated_poisha::numeric), 0)::text AS allocated_poisha
-         FROM public.receipt_allocations AS ra
-         JOIN public.receipts AS r
-           ON r.organization_id = ra.organization_id
-          AND r.id = ra.receipt_id
-        WHERE ra.organization_id = $1
-          AND ra.status = 'ACTIVE'
-          AND r.provenance_class = $2`,
-      [organizationId, provenanceClass],
-    ),
-  ]);
+  const recRes = await client.query<{ receipt_count: number; amount_poisha: string }>(
+    `SELECT count(*)::int AS receipt_count,
+            COALESCE(SUM(amount_poisha::numeric), 0)::text AS amount_poisha
+       FROM public.receipts
+      WHERE organization_id = $1
+        AND status = 'RECORDED'
+        AND provenance_class = $2`,
+    [organizationId, provenanceClass],
+  );
+  const allocRes = await client.query<{ allocated_poisha: string }>(
+    `SELECT COALESCE(SUM(ra.allocated_poisha::numeric), 0)::text AS allocated_poisha
+       FROM public.receipt_allocations AS ra
+       JOIN public.receipts AS r
+         ON r.organization_id = ra.organization_id
+        AND r.id = ra.receipt_id
+      WHERE ra.organization_id = $1
+        AND ra.status = 'ACTIVE'
+        AND r.provenance_class = $2`,
+    [organizationId, provenanceClass],
+  );
 
   const receiptCount = recRes.rows[0]?.receipt_count ?? 0;
   const recorded =
@@ -829,22 +825,20 @@ export async function getReceiptsWorkspaceOverview(
     requestHeaders,
     { requiredPermission: "receipts:read" },
     async ({ client, organization }) => {
-      const [syntheticSummary, legacySummary, couriersRes] = await Promise.all([
-        queryReceiptBucket(client, organization.id, "SYNTHETIC_TEST"),
-        queryReceiptBucket(client, organization.id, "LEGACY_UNCLASSIFIED"),
-        client.query<{
-          id: string;
-          code: string;
-          display_name: string;
-          is_active: boolean;
-        }>(
-          `SELECT id, code, display_name, is_active
-             FROM public.couriers
-            WHERE organization_id = $1
-            ORDER BY display_name ASC`,
-          [organization.id],
-        ),
-      ]);
+      const syntheticSummary = await queryReceiptBucket(client, organization.id, "SYNTHETIC_TEST");
+      const legacySummary = await queryReceiptBucket(client, organization.id, "LEGACY_UNCLASSIFIED");
+      const couriersRes = await client.query<{
+        id: string;
+        code: string;
+        display_name: string;
+        is_active: boolean;
+      }>(
+        `SELECT id, code, display_name, is_active
+           FROM public.couriers
+          WHERE organization_id = $1
+          ORDER BY display_name ASC`,
+        [organization.id],
+      );
 
       return {
         syntheticSummary,

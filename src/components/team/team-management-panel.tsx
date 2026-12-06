@@ -249,7 +249,7 @@ export function TeamManagementPanel({
             <p className="mt-1 text-sm text-slate-600">
               {capabilities.canInvite
                 ? "Invite non-owner team members, manage roles, and control active access."
-                : "Read-only team directory. Only the workspace Owner can invite, suspend, or modify member roles in this milestone."}
+                : "Read-only team directory. Only the workspace Owner can invite, suspend, or modify member roles."}
             </p>
           </div>
 
@@ -266,6 +266,15 @@ export function TeamManagementPanel({
             </button>
           )}
         </div>
+
+        {process.env.NEXT_PUBLIC_ONLINE_SANDBOX_MODE === "true" && (
+          <div
+            role="note"
+            className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200"
+          >
+            Online sandbox notice: Outbound invitation emails require a verified custom Resend domain and remain disabled in this isolated sandbox. Existing workspace roles and RBAC protections remain fully active.
+          </div>
+        )}
 
         {bannerSuccess && (
           <div

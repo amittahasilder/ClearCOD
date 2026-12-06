@@ -420,36 +420,34 @@ export async function listShipmentsWithSummary(
 
       const whereSql = conditions.join(" AND ");
 
-      const [summaryRes, countRes] = await Promise.all([
-        client.query<{
-          total_cnt: number;
-          dispatched_cnt: number;
-          delivered_cnt: number;
-          partial_cnt: number;
-          returned_cnt: number;
-          cancelled_cnt: number;
-        }>(
-          `SELECT count(*)::int AS total_cnt,
-                  count(*) FILTER (WHERE status = 'DISPATCHED')::int AS dispatched_cnt,
-                  count(*) FILTER (WHERE status = 'DELIVERED')::int AS delivered_cnt,
-                  count(*) FILTER (WHERE status = 'PARTIAL_DELIVERED')::int AS partial_cnt,
-                  count(*) FILTER (WHERE status = 'RETURNED')::int AS returned_cnt,
-                  count(*) FILTER (WHERE status = 'CANCELLED')::int AS cancelled_cnt
-             FROM public.shipments
-            WHERE organization_id = $1`,
-          [organization.id],
-        ),
-        client.query<{ cnt: number }>(
-          `SELECT count(*)::int AS cnt
-             FROM public.shipments AS s
-             JOIN public.couriers AS c
-               ON c.organization_id = s.organization_id AND c.id = s.courier_id
-             LEFT JOIN public.orders AS o
-               ON o.organization_id = s.organization_id AND o.id = s.order_id
-            WHERE ${whereSql}`,
-          params,
-        ),
-      ]);
+      const summaryRes = await client.query<{
+        total_cnt: number;
+        dispatched_cnt: number;
+        delivered_cnt: number;
+        partial_cnt: number;
+        returned_cnt: number;
+        cancelled_cnt: number;
+      }>(
+        `SELECT count(*)::int AS total_cnt,
+                count(*) FILTER (WHERE status = 'DISPATCHED')::int AS dispatched_cnt,
+                count(*) FILTER (WHERE status = 'DELIVERED')::int AS delivered_cnt,
+                count(*) FILTER (WHERE status = 'PARTIAL_DELIVERED')::int AS partial_cnt,
+                count(*) FILTER (WHERE status = 'RETURNED')::int AS returned_cnt,
+                count(*) FILTER (WHERE status = 'CANCELLED')::int AS cancelled_cnt
+           FROM public.shipments
+          WHERE organization_id = $1`,
+        [organization.id],
+      );
+      const countRes = await client.query<{ cnt: number }>(
+        `SELECT count(*)::int AS cnt
+           FROM public.shipments AS s
+           JOIN public.couriers AS c
+             ON c.organization_id = s.organization_id AND c.id = s.courier_id
+           LEFT JOIN public.orders AS o
+             ON o.organization_id = s.organization_id AND o.id = s.order_id
+          WHERE ${whereSql}`,
+        params,
+      );
 
       const total = countRes.rows[0]?.cnt ?? 0;
       const summary: ShipmentSummaryCounts = {

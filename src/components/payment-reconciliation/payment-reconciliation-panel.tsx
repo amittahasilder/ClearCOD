@@ -666,8 +666,8 @@ export function PaymentReconciliationPanel({
               </span>
             </div>
             <p className="mt-1.5 text-xs text-slate-600">
-              This action is immutable in Step 10C and will be atomically logged
-              to the workspace audit trail.
+              This allocation is immutable once confirmed and is atomically
+              recorded in the workspace audit trail.
             </p>
 
             <dl className="mt-4 space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs">

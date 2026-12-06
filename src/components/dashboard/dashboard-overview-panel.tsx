@@ -456,23 +456,23 @@ export function DashboardOverviewPanel({
         </section>
       )}
 
-      {/* Next Milestone Note + Demo Link */}
-      <section className="mt-6 flex flex-col items-start justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:flex-row sm:items-center">
+      {/* Workspace Operations & Demo Quick Link */}
+      <section className="mt-6 flex flex-col items-start justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:flex-row sm:items-center dark:border-slate-800 dark:bg-[#0D1B30]">
         <div>
-          <h3 className="text-sm font-semibold text-[#0B1B34]">
-            Core Backend APIs Active • Management Screens Coming Next
+          <h3 className="text-sm font-semibold text-[#0B1B34] dark:text-white">
+            Full COD Reconciliation Workflow Active
           </h3>
-          <p className="mt-1 text-xs text-slate-600">
-            Authenticated read APIs and idempotent receipt allocations are
-            active. Dedicated Orders, Shipments, Settlements, and Receipts UI
-            screens will arrive in Step 07C+.
+          <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
+            Use the sidebar to manage Orders, Couriers, Shipments, Synthetic CSV
+            Imports, Reconciliation Runs, Discrepancies, Settlements, Receipts,
+            Payment Reconciliation, Reports, and Team RBAC.
           </p>
         </div>
         <Link
           href="/demo"
-          className="inline-flex shrink-0 items-center text-xs font-medium text-[#1D4ED8] hover:underline focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
+          className="inline-flex shrink-0 items-center text-xs font-medium text-[#1D4ED8] hover:underline focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8] dark:text-blue-400"
         >
-          Explore Synthetic Demo Sandbox →
+          Explore Public Synthetic Demo →
         </Link>
       </section>
     </>

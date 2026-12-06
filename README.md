@@ -157,12 +157,12 @@ Open `http://127.0.0.1:3001` (landing page) or `http://127.0.0.1:3001/demo` (pub
 
 | Suite | Command | Verified Result |
 | :--- | :--- | :--- |
-| Offline Unit & Mock Tests | `npm test` | **57 PASS**, 0 FAIL, 1 PENDING (prod custom email domain) |
+| Offline Unit & Mock Tests | `npm test` | **67 PASS**, 0 FAIL, 1 PENDING (prod custom email domain) |
 | Core & Security Integration Suites (20 suites) | `node --test --test-concurrency=1 tests/integration/*.integration.test.ts` (excl. external provider suites) | **165 PASS**, 0 FAIL |
 | Live Upstash Redis Dev Verification | `npm run test:upstash:live` | **5 PASS**, 0 FAIL |
 | Live Resend Dev Verification (Sandbox Sink) | `npm run test:resend:live` | **5 PASS**, 0 FAIL, 1 PENDING (prod custom domain) |
 | Isolated Neon PITR Recovery Verification | `npm run dr:verify` | **13 / 13 PASS** (`docs/PITR_RESTORE_DRILL_REPORT.md`) |
-| Static Analysis & Build | `npm run lint` / `npx tsc --noEmit` / `npm run build` | **0 errors**, **69 / 69 routes** |
+| Static Analysis & Build | `npm run lint` / `npx tsc --noEmit` / `npm run build` | **0 errors**, **70 / 70 routes** |
 
 ---
 
@@ -172,7 +172,7 @@ Open `http://127.0.0.1:3001` (landing page) or `http://127.0.0.1:3001/demo` (pub
 clearcod/
 ├── docs/                  # Architecture, security, DR, courier research & QA reports
 │   └── screenshots/       # Verified synthetic-data UI screenshots
-├── drizzle/migrations/    # 28 forward-only PostgreSQL migrations (0000–0027)
+├── drizzle/migrations/    # 29 forward-only PostgreSQL migrations (0000–0028)
 ├── scripts/               # DB checks, role/schema verifiers, benchmarks & DR scripts
 ├── src/
 │   ├── app/               # Next.js 16 App Router pages & 47 REST API routes
@@ -200,4 +200,5 @@ clearcod/
 
 - **Synthetic Data Only:** Real Bangladesh courier adapters (`Pathao`, `Steadfast`, `REDX`, `Paperfly`) are intentionally `NOT_VALIDATED` pending authorized anonymized merchant statements and contractual fee schedules (`docs/COURIER_INTEGRATION_READINESS_REPORT.md`).
 - **Production Infrastructure Deferred:** Custom email domain SPF/DKIM/DMARC verification, separate production Upstash/Neon credentials, automated offsite encrypted `pg_dump` backups, and hosted log/alerting pipelines remain pending (`docs/RELEASE_BLOCKERS.md`, `docs/FUTURE_SAAS_ROADMAP.md`).
+- **Online Sandbox Scope:** The live full-stack sandbox (`https://clearcod-sandbox.vercel.app`) uses isolated Neon PostgreSQL (`ap-southeast-1`), co-located Vercel Functions (`sin1`), PostgreSQL-backed atomic rate limiting (`RATE_LIMIT_BACKEND=postgres-sandbox`), and allowlisted Google OAuth. Outbound email registration, password reset, and team email invitations remain disabled on the sandbox until a custom Resend sender domain is verified.
 - **Dev-Only Dependency Notice:** `npm audit` shows 0 critical and 0 high vulnerabilities; 4 moderate dev-only transitive advisories (`drizzle-kit -> esbuild <=0.24.2`) are non-runtime and tracked for upstream release.

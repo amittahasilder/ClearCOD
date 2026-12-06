@@ -14,6 +14,8 @@ import { APP_BRAND } from "@/lib/config/brand";
 export function SiteHeader() {
   const { t, openCommandPalette } = useAppPreferences();
   const isStaticDemo = process.env.NEXT_PUBLIC_STATIC_DEMO_MODE === "true";
+  const isOnlineSandbox =
+    process.env.NEXT_PUBLIC_ONLINE_SANDBOX_MODE === "true";
   const sandboxLoginUrl =
     process.env.NEXT_PUBLIC_SANDBOX_LOGIN_URL ||
     "https://clearcod-sandbox.vercel.app/login";
@@ -99,12 +101,14 @@ export function SiteHeader() {
               >
                 {t.common.login}
               </Link>
-              <Link
-                href="/register"
-                className="hidden whitespace-nowrap items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-[#0B1B34] transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8] xl:inline-flex dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
-              >
-                {t.common.register}
-              </Link>
+              {!isOnlineSandbox && (
+                <Link
+                  href="/register"
+                  className="hidden whitespace-nowrap items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-[#0B1B34] transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8] xl:inline-flex dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
+                >
+                  {t.common.register}
+                </Link>
+              )}
             </>
           )}
           <Link
@@ -136,6 +140,16 @@ export function SiteHeader() {
                   strokeLinecap="round"
                 />
               </svg>
+            ) : isOnlineSandbox ? (
+              <div className="mt-2 border-t border-slate-200 pt-3 dark:border-slate-800">
+                <Link
+                  href="/login"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="inline-flex w-full items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-[#0B1B34] transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                >
+                  {t.common.login}
+                </Link>
+              </div>
             ) : (
               <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
                 <path
@@ -176,6 +190,16 @@ export function SiteHeader() {
                 >
                   {t.common.login}
                 </a>
+              </div>
+            ) : isOnlineSandbox ? (
+              <div className="mt-2 border-t border-slate-200 pt-3 dark:border-slate-800">
+                <Link
+                  href="/login"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="inline-flex w-full items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-[#0B1B34] transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                >
+                  {t.common.login}
+                </Link>
               </div>
             ) : (
               <div className="mt-2 grid grid-cols-2 gap-2 border-t border-slate-200 pt-3 dark:border-slate-800">

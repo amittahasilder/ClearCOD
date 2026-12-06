@@ -367,106 +367,106 @@ export async function evaluateLiveCsvPreviewInTransaction(options: {
   }
   const uniqueConsignments = Array.from(consignmentSet);
 
-  // 7. Run 4 bounded batched read-only queries under FORCE RLS + SET LOCAL app.current_org_id
-  const [shipmentsRes, legacySettledRes, committedSourceRowsRes, fileHashRes] =
-    await Promise.all([
-      uniqueConsignments.length > 0
-        ? client.query<{
-            id: string;
-            organization_id: string;
-            courier_id: string;
-            order_id: string | null;
-            order_expected_cod_poisha: string | null;
-            consignment_id: string;
-            status: string;
-            row_version: number;
-          }>(
-            `SELECT s.id,
-                    s.organization_id,
-                    s.courier_id,
-                    s.order_id,
-                    o.expected_cod_poisha::text AS order_expected_cod_poisha,
-                    s.consignment_id,
-                    s.status,
-                    s.row_version
-               FROM public.shipments AS s
-               LEFT JOIN public.orders AS o
-                 ON o.organization_id = s.organization_id
-                AND o.id = s.order_id
-              WHERE s.organization_id = $1
-                AND s.courier_id = $2
-                AND lower(trim(s.consignment_id)) = ANY($3::text[])`,
-            [organizationId, courier.id, uniqueConsignments],
-          )
-        : Promise.resolve({ rows: [] }),
+  // 7. Run 4 bounded batched read-only queries sequentially on the transaction client (pg@9-safe)
+  const shipmentsRes =
+    uniqueConsignments.length > 0
+      ? await client.query<{
+          id: string;
+          organization_id: string;
+          courier_id: string;
+          order_id: string | null;
+          order_expected_cod_poisha: string | null;
+          consignment_id: string;
+          status: string;
+          row_version: number;
+        }>(
+          `SELECT s.id,
+                  s.organization_id,
+                  s.courier_id,
+                  s.order_id,
+                  o.expected_cod_poisha::text AS order_expected_cod_poisha,
+                  s.consignment_id,
+                  s.status,
+                  s.row_version
+             FROM public.shipments AS s
+             LEFT JOIN public.orders AS o
+               ON o.organization_id = s.organization_id
+              AND o.id = s.order_id
+            WHERE s.organization_id = $1
+              AND s.courier_id = $2
+              AND lower(trim(s.consignment_id)) = ANY($3::text[])`,
+          [organizationId, courier.id, uniqueConsignments],
+        )
+      : { rows: [] };
 
-      uniqueConsignments.length > 0
-        ? client.query<{
-            organization_id: string;
-            courier_id: string;
-            shipment_id: string;
-            consignment_id: string;
-            settlement_batch_ref: string;
-            reported_net_poisha: string | null;
-          }>(
-            `SELECT si.organization_id,
-                    sb.courier_id,
-                    si.shipment_id,
-                    s.consignment_id,
-                    sb.external_batch_ref AS settlement_batch_ref,
-                    si.courier_reported_net_poisha::text AS reported_net_poisha
-               FROM public.settlement_items AS si
-               JOIN public.settlement_batches AS sb
-                 ON sb.organization_id = si.organization_id
-                AND sb.id = si.settlement_batch_id
-               JOIN public.shipments AS s
-                 ON s.organization_id = si.organization_id
-                AND s.id = si.shipment_id
-              WHERE si.organization_id = $1
-                AND sb.courier_id = $2
-                AND lower(trim(s.consignment_id)) = ANY($3::text[])`,
-            [organizationId, courier.id, uniqueConsignments],
-          )
-        : Promise.resolve({ rows: [] }),
+  const legacySettledRes =
+    uniqueConsignments.length > 0
+      ? await client.query<{
+          organization_id: string;
+          courier_id: string;
+          shipment_id: string;
+          consignment_id: string;
+          settlement_batch_ref: string;
+          reported_net_poisha: string | null;
+        }>(
+          `SELECT si.organization_id,
+                  sb.courier_id,
+                  si.shipment_id,
+                  s.consignment_id,
+                  sb.external_batch_ref AS settlement_batch_ref,
+                  si.courier_reported_net_poisha::text AS reported_net_poisha
+             FROM public.settlement_items AS si
+             JOIN public.settlement_batches AS sb
+               ON sb.organization_id = si.organization_id
+              AND sb.id = si.settlement_batch_id
+             JOIN public.shipments AS s
+               ON s.organization_id = si.organization_id
+              AND s.id = si.shipment_id
+            WHERE si.organization_id = $1
+              AND sb.courier_id = $2
+              AND lower(trim(s.consignment_id)) = ANY($3::text[])`,
+          [organizationId, courier.id, uniqueConsignments],
+        )
+      : { rows: [] };
 
-      uniqueConsignments.length > 0
-        ? client.query<{
-            organization_id: string;
-            courier_id: string;
-            matched_shipment_id: string;
-            consignment_ref: string;
-            statement_ref: string;
-            courier_reported_net_settlement_poisha: string;
-            business_event_key: string;
-            normalized_payload_hash: string;
-          }>(
-            `SELECT isr.organization_id,
-                    isr.courier_id,
-                    isr.matched_shipment_id,
-                    isr.consignment_ref,
-                    isr.statement_ref,
-                    isr.courier_reported_net_settlement_poisha::text AS courier_reported_net_settlement_poisha,
-                    isr.business_event_key,
-                    isr.normalized_payload_hash
-               FROM public.import_source_rows AS isr
-              WHERE isr.organization_id = $1
-                AND isr.courier_id = $2
-                AND lower(trim(isr.consignment_ref)) = ANY($3::text[])`,
-            [organizationId, courier.id, uniqueConsignments],
-          )
-        : Promise.resolve({ rows: [] }),
+  const committedSourceRowsRes =
+    uniqueConsignments.length > 0
+      ? await client.query<{
+          organization_id: string;
+          courier_id: string;
+          matched_shipment_id: string;
+          consignment_ref: string;
+          statement_ref: string;
+          courier_reported_net_settlement_poisha: string;
+          business_event_key: string;
+          normalized_payload_hash: string;
+        }>(
+          `SELECT isr.organization_id,
+                  isr.courier_id,
+                  isr.matched_shipment_id,
+                  isr.consignment_ref,
+                  isr.statement_ref,
+                  isr.courier_reported_net_settlement_poisha::text AS courier_reported_net_settlement_poisha,
+                  isr.business_event_key,
+                  isr.normalized_payload_hash
+             FROM public.import_source_rows AS isr
+            WHERE isr.organization_id = $1
+              AND isr.courier_id = $2
+              AND lower(trim(isr.consignment_ref)) = ANY($3::text[])`,
+          [organizationId, courier.id, uniqueConsignments],
+        )
+      : { rows: [] };
 
-      client.query<{ file_sha256: string }>(
-        `SELECT file_sha256
-           FROM public.import_records
-          WHERE organization_id = $1
-            AND import_type = 'SETTLEMENT_STATEMENT'
-            AND status IN ('PENDING', 'PROCESSED')
-            AND file_sha256 = $2
-          LIMIT 1`,
-        [organizationId, parsedDoc.fileSha256],
-      ),
-    ]);
+  const fileHashRes = await client.query<{ file_sha256: string }>(
+    `SELECT file_sha256
+       FROM public.import_records
+      WHERE organization_id = $1
+        AND import_type = 'SETTLEMENT_STATEMENT'
+        AND status IN ('PENDING', 'PROCESSED')
+        AND file_sha256 = $2
+      LIMIT 1`,
+    [organizationId, parsedDoc.fileSha256],
+  );
 
   const shipmentById = new Map<
     string,

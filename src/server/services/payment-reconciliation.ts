@@ -132,201 +132,191 @@ export async function getPaymentReconciliationWorkspaceData(
         organization.id,
       );
 
-      const [
-        receiptAggRes,
-        batchAggRes,
-        allocAggRes,
-        receiptsRes,
-        batchesRes,
-        historyRes,
-        auditsRes,
-      ] = await Promise.all([
-        client.query<{ cnt: number; total_poisha: string }>(
-          `SELECT count(*)::int AS cnt,
-                  COALESCE(SUM(amount_poisha::numeric), 0)::text AS total_poisha
-             FROM public.receipts
-            WHERE organization_id = $1
-              AND provenance_class = 'SYNTHETIC_TEST'
-              AND status = 'RECORDED'`,
-          [organization.id],
-        ),
-        client.query<{
-          positive_cnt: number;
-          reported_positive_poisha: string;
-          open_cnt: number;
-          partial_cnt: number;
-          confirmed_cnt: number;
-        }>(
-          `SELECT count(*) FILTER (WHERE courier_reported_settlement_poisha > 0)::int AS positive_cnt,
-                  COALESCE(SUM(CASE WHEN courier_reported_settlement_poisha > 0 THEN courier_reported_settlement_poisha::numeric ELSE 0 END), 0)::text AS reported_positive_poisha,
-                  count(*) FILTER (WHERE courier_reported_settlement_poisha > 0 AND status = 'OPEN')::int AS open_cnt,
-                  count(*) FILTER (WHERE courier_reported_settlement_poisha > 0 AND status = 'PARTIALLY_CONFIRMED')::int AS partial_cnt,
-                  count(*) FILTER (WHERE courier_reported_settlement_poisha > 0 AND status = 'CONFIRMED')::int AS confirmed_cnt
-             FROM public.settlement_batches
-            WHERE organization_id = $1
-              AND provenance_class = 'SYNTHETIC_TEST'`,
-          [organization.id],
-        ),
-        client.query<{ cnt: number; allocated_poisha: string }>(
-          `SELECT count(*)::int AS cnt,
+      const receiptAggRes = await client.query<{ cnt: number; total_poisha: string }>(
+        `SELECT count(*)::int AS cnt,
+                COALESCE(SUM(amount_poisha::numeric), 0)::text AS total_poisha
+           FROM public.receipts
+          WHERE organization_id = $1
+            AND provenance_class = 'SYNTHETIC_TEST'
+            AND status = 'RECORDED'`,
+        [organization.id],
+      );
+      const batchAggRes = await client.query<{
+        positive_cnt: number;
+        reported_positive_poisha: string;
+        open_cnt: number;
+        partial_cnt: number;
+        confirmed_cnt: number;
+      }>(
+        `SELECT count(*) FILTER (WHERE courier_reported_settlement_poisha > 0)::int AS positive_cnt,
+                COALESCE(SUM(CASE WHEN courier_reported_settlement_poisha > 0 THEN courier_reported_settlement_poisha::numeric ELSE 0 END), 0)::text AS reported_positive_poisha,
+                count(*) FILTER (WHERE courier_reported_settlement_poisha > 0 AND status = 'OPEN')::int AS open_cnt,
+                count(*) FILTER (WHERE courier_reported_settlement_poisha > 0 AND status = 'PARTIALLY_CONFIRMED')::int AS partial_cnt,
+                count(*) FILTER (WHERE courier_reported_settlement_poisha > 0 AND status = 'CONFIRMED')::int AS confirmed_cnt
+           FROM public.settlement_batches
+          WHERE organization_id = $1
+            AND provenance_class = 'SYNTHETIC_TEST'`,
+        [organization.id],
+      );
+      const allocAggRes = await client.query<{ cnt: number; allocated_poisha: string }>(
+        `SELECT count(*)::int AS cnt,
+                COALESCE(SUM(allocated_poisha::numeric), 0)::text AS allocated_poisha
+           FROM public.receipt_allocations
+          WHERE organization_id = $1
+            AND provenance_class = 'SYNTHETIC_TEST'
+            AND status = 'ACTIVE'`,
+        [organization.id],
+      );
+      const receiptsRes = await client.query<{
+        id: string;
+        courier_id: string;
+        courier_code: string;
+        courier_display_name: string;
+        reference: string;
+        transaction_ref: string | null;
+        received_date: string;
+        payment_channel: string;
+        currency_code: string;
+        amount_poisha: string;
+        allocated_poisha: string;
+      }>(
+        `WITH alloc_sums AS (
+           SELECT receipt_id,
                   COALESCE(SUM(allocated_poisha::numeric), 0)::text AS allocated_poisha
              FROM public.receipt_allocations
             WHERE organization_id = $1
               AND provenance_class = 'SYNTHETIC_TEST'
-              AND status = 'ACTIVE'`,
-          [organization.id],
-        ),
-        client.query<{
-          id: string;
-          courier_id: string;
-          courier_code: string;
-          courier_display_name: string;
-          reference: string;
-          transaction_ref: string | null;
-          received_date: string;
-          payment_channel: string;
-          currency_code: string;
-          amount_poisha: string;
-          allocated_poisha: string;
-        }>(
-          `WITH alloc_sums AS (
-             SELECT receipt_id,
-                    COALESCE(SUM(allocated_poisha::numeric), 0)::text AS allocated_poisha
-               FROM public.receipt_allocations
-              WHERE organization_id = $1
-                AND provenance_class = 'SYNTHETIC_TEST'
-                AND status = 'ACTIVE'
-              GROUP BY receipt_id
-           )
-           SELECT r.id,
-                  r.courier_id,
-                  c.code AS courier_code,
-                  c.display_name AS courier_display_name,
-                  r.reference,
-                  r.transaction_ref,
-                  r.received_date::text AS received_date,
-                  r.payment_channel,
-                  r.currency_code,
-                  r.amount_poisha::text AS amount_poisha,
-                  COALESCE(a.allocated_poisha, '0') AS allocated_poisha
-             FROM public.receipts AS r
-             JOIN public.couriers AS c
-               ON c.organization_id = r.organization_id
-              AND c.id = r.courier_id
-             LEFT JOIN alloc_sums AS a
-               ON a.receipt_id = r.id
-            WHERE r.organization_id = $1
-              AND r.provenance_class = 'SYNTHETIC_TEST'
-              AND r.status = 'RECORDED'
-              AND r.eligible_for_real_allocation = false
-            ORDER BY r.received_date DESC, r.created_at DESC
-            LIMIT 100`,
-          [organization.id],
-        ),
-        client.query<{
-          id: string;
-          courier_id: string;
-          courier_code: string;
-          courier_display_name: string;
-          external_batch_ref: string;
-          statement_date: string;
-          status: string;
-          currency_code: string;
-          expected_settlement_poisha: string | null;
-          courier_reported_settlement_poisha: string;
-          signed_variance_poisha: string | null;
-          confirmed_poisha: string;
-        }>(
-          `WITH alloc_sums AS (
-             SELECT settlement_batch_id,
-                    COALESCE(SUM(allocated_poisha::numeric), 0)::text AS confirmed_poisha
-               FROM public.receipt_allocations
-              WHERE organization_id = $1
-                AND provenance_class = 'SYNTHETIC_TEST'
-                AND status = 'ACTIVE'
-              GROUP BY settlement_batch_id
-           )
-           SELECT b.id,
-                  b.courier_id,
-                  c.code AS courier_code,
-                  c.display_name AS courier_display_name,
-                  b.external_batch_ref,
-                  b.statement_date::text AS statement_date,
-                  b.status,
-                  b.currency_code,
-                  b.expected_settlement_poisha::text AS expected_settlement_poisha,
-                  b.courier_reported_settlement_poisha::text AS courier_reported_settlement_poisha,
-                  b.signed_variance_poisha::text AS signed_variance_poisha,
-                  COALESCE(a.confirmed_poisha, '0') AS confirmed_poisha
-             FROM public.settlement_batches AS b
-             JOIN public.couriers AS c
-               ON c.organization_id = b.organization_id
-              AND c.id = b.courier_id
-             LEFT JOIN alloc_sums AS a
-               ON a.settlement_batch_id = b.id
-            WHERE b.organization_id = $1
-              AND b.provenance_class = 'SYNTHETIC_TEST'
-              AND b.eligible_for_real_settlement = false
-              AND b.courier_reported_settlement_poisha > 0
-            ORDER BY b.statement_date DESC, b.created_at DESC
-            LIMIT 100`,
-          [organization.id],
-        ),
-        client.query<{
-          id: string;
-          receipt_id: string;
-          receipt_reference: string;
-          settlement_batch_id: string;
-          external_batch_ref: string;
-          courier_id: string;
-          courier_display_name: string;
-          allocated_poisha: string;
-          status: string;
-          created_at: Date | string;
-        }>(
-          `SELECT a.id,
-                  a.receipt_id,
-                  r.reference AS receipt_reference,
-                  a.settlement_batch_id,
-                  b.external_batch_ref,
-                  r.courier_id,
-                  c.display_name AS courier_display_name,
-                  a.allocated_poisha::text AS allocated_poisha,
-                  a.status,
-                  a.created_at
-             FROM public.receipt_allocations AS a
-             JOIN public.receipts AS r
-               ON r.organization_id = a.organization_id
-              AND r.id = a.receipt_id
-             JOIN public.settlement_batches AS b
-               ON b.organization_id = a.organization_id
-              AND b.id = a.settlement_batch_id
-             JOIN public.couriers AS c
-               ON c.organization_id = r.organization_id
-              AND c.id = r.courier_id
-            WHERE a.organization_id = $1
-              AND a.provenance_class = 'SYNTHETIC_TEST'
-            ORDER BY a.created_at DESC, a.id DESC
-            LIMIT 50`,
-          [organization.id],
-        ),
-        client.query<{
-          id: string;
-          action: string;
-          entity_id: string | null;
-          actor_user_id: string | null;
-          request_id: string | null;
-          created_at: Date | string;
-        }>(
-          `SELECT id, action, entity_id, actor_user_id, request_id, created_at
-             FROM public.audit_logs
+              AND status = 'ACTIVE'
+            GROUP BY receipt_id
+         )
+         SELECT r.id,
+                r.courier_id,
+                c.code AS courier_code,
+                c.display_name AS courier_display_name,
+                r.reference,
+                r.transaction_ref,
+                r.received_date::text AS received_date,
+                r.payment_channel,
+                r.currency_code,
+                r.amount_poisha::text AS amount_poisha,
+                COALESCE(a.allocated_poisha, '0') AS allocated_poisha
+           FROM public.receipts AS r
+           JOIN public.couriers AS c
+             ON c.organization_id = r.organization_id
+            AND c.id = r.courier_id
+           LEFT JOIN alloc_sums AS a
+             ON a.receipt_id = r.id
+          WHERE r.organization_id = $1
+            AND r.provenance_class = 'SYNTHETIC_TEST'
+            AND r.status = 'RECORDED'
+            AND r.eligible_for_real_allocation = false
+          ORDER BY r.received_date DESC, r.created_at DESC
+          LIMIT 100`,
+        [organization.id],
+      );
+      const batchesRes = await client.query<{
+        id: string;
+        courier_id: string;
+        courier_code: string;
+        courier_display_name: string;
+        external_batch_ref: string;
+        statement_date: string;
+        status: string;
+        currency_code: string;
+        expected_settlement_poisha: string | null;
+        courier_reported_settlement_poisha: string;
+        signed_variance_poisha: string | null;
+        confirmed_poisha: string;
+      }>(
+        `WITH alloc_sums AS (
+           SELECT settlement_batch_id,
+                  COALESCE(SUM(allocated_poisha::numeric), 0)::text AS confirmed_poisha
+             FROM public.receipt_allocations
             WHERE organization_id = $1
-              AND action = 'SYNTHETIC_RECEIPT_ALLOCATED'
-            ORDER BY created_at DESC
-            LIMIT 25`,
-          [organization.id],
-        ),
-      ]);
+              AND provenance_class = 'SYNTHETIC_TEST'
+              AND status = 'ACTIVE'
+            GROUP BY settlement_batch_id
+         )
+         SELECT b.id,
+                b.courier_id,
+                c.code AS courier_code,
+                c.display_name AS courier_display_name,
+                b.external_batch_ref,
+                b.statement_date::text AS statement_date,
+                b.status,
+                b.currency_code,
+                b.expected_settlement_poisha::text AS expected_settlement_poisha,
+                b.courier_reported_settlement_poisha::text AS courier_reported_settlement_poisha,
+                b.signed_variance_poisha::text AS signed_variance_poisha,
+                COALESCE(a.confirmed_poisha, '0') AS confirmed_poisha
+           FROM public.settlement_batches AS b
+           JOIN public.couriers AS c
+             ON c.organization_id = b.organization_id
+            AND c.id = b.courier_id
+           LEFT JOIN alloc_sums AS a
+             ON a.settlement_batch_id = b.id
+          WHERE b.organization_id = $1
+            AND b.provenance_class = 'SYNTHETIC_TEST'
+            AND b.eligible_for_real_settlement = false
+            AND b.courier_reported_settlement_poisha > 0
+          ORDER BY b.statement_date DESC, b.created_at DESC
+          LIMIT 100`,
+        [organization.id],
+      );
+      const historyRes = await client.query<{
+        id: string;
+        receipt_id: string;
+        receipt_reference: string;
+        settlement_batch_id: string;
+        external_batch_ref: string;
+        courier_id: string;
+        courier_display_name: string;
+        allocated_poisha: string;
+        status: string;
+        created_at: Date | string;
+      }>(
+        `SELECT a.id,
+                a.receipt_id,
+                r.reference AS receipt_reference,
+                a.settlement_batch_id,
+                b.external_batch_ref,
+                r.courier_id,
+                c.display_name AS courier_display_name,
+                a.allocated_poisha::text AS allocated_poisha,
+                a.status,
+                a.created_at
+           FROM public.receipt_allocations AS a
+           JOIN public.receipts AS r
+             ON r.organization_id = a.organization_id
+            AND r.id = a.receipt_id
+           JOIN public.settlement_batches AS b
+             ON b.organization_id = a.organization_id
+            AND b.id = a.settlement_batch_id
+           JOIN public.couriers AS c
+             ON c.organization_id = r.organization_id
+            AND c.id = r.courier_id
+          WHERE a.organization_id = $1
+            AND a.provenance_class = 'SYNTHETIC_TEST'
+          ORDER BY a.created_at DESC, a.id DESC
+          LIMIT 50`,
+        [organization.id],
+      );
+      const auditsRes = await client.query<{
+        id: string;
+        action: string;
+        entity_id: string | null;
+        actor_user_id: string | null;
+        request_id: string | null;
+        created_at: Date | string;
+      }>(
+        `SELECT id, action, entity_id, actor_user_id, request_id, created_at
+           FROM public.audit_logs
+          WHERE organization_id = $1
+            AND action = 'SYNTHETIC_RECEIPT_ALLOCATED'
+          ORDER BY created_at DESC
+          LIMIT 25`,
+        [organization.id],
+      );
 
       const totalReceipts = parseExactBigIntPoishaString(
         receiptAggRes.rows[0]?.total_poisha ?? "0",

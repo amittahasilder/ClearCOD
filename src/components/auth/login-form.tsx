@@ -117,27 +117,140 @@ export function LoginForm({ nextPath }: LoginFormProps) {
     }
   }
 
-  return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs sm:p-8">
+  const isOnlineSandbox =
+    process.env.NEXT_PUBLIC_ONLINE_SANDBOX_MODE === "true";
+
+  const emailPasswordForm = (
+    <form onSubmit={handleSubmit} className="mt-5 space-y-4" noValidate>
       <div>
-        <p className="text-xs font-semibold uppercase tracking-widest text-[#1D4ED8]">
+        <label
+          htmlFor="login-email"
+          className="block text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300"
+        >
+          {t.auth.emailLabel}
+        </label>
+        <input
+          id="login-email"
+          name="email"
+          type="email"
+          autoComplete="email"
+          required
+          disabled={submitting}
+          value={email}
+          onChange={(e) => {
+            setEmail(e.target.value);
+            if (fieldErrors.email) {
+              setFieldErrors((prev) => ({ ...prev, email: undefined }));
+            }
+          }}
+          placeholder="name@example.com"
+          aria-invalid={Boolean(fieldErrors.email)}
+          aria-describedby={fieldErrors.email ? "login-email-error" : undefined}
+          className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-[#0B1B34] placeholder:text-slate-400 focus:border-[#1D4ED8] focus:outline-2 focus:outline-offset-0 focus:outline-[#1D4ED8]/20 disabled:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+        />
+        {fieldErrors.email && (
+          <p
+            id="login-email-error"
+            role="alert"
+            className="mt-1.5 text-xs font-medium text-red-700 dark:text-red-400"
+          >
+            {fieldErrors.email}
+          </p>
+        )}
+      </div>
+
+      <div>
+        <div className="flex items-center justify-between gap-2">
+          <label
+            htmlFor="login-password"
+            className="block text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300"
+          >
+            {t.auth.passwordLabel}
+          </label>
+          {!isOnlineSandbox && (
+            <Link
+              href="/forgot-password"
+              className="text-xs font-medium text-[#1D4ED8] hover:underline focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8] dark:text-blue-400"
+            >
+              {t.auth.forgotPassword}
+            </Link>
+          )}
+        </div>
+        <div className="relative mt-1.5">
+          <input
+            id="login-password"
+            name="password"
+            type={showPassword ? "text" : "password"}
+            autoComplete="current-password"
+            required
+            disabled={submitting}
+            value={password}
+            onChange={(e) => {
+              setPassword(e.target.value);
+              if (fieldErrors.password) {
+                setFieldErrors((prev) => ({ ...prev, password: undefined }));
+              }
+            }}
+            aria-invalid={Boolean(fieldErrors.password)}
+            aria-describedby={
+              fieldErrors.password ? "login-password-error" : undefined
+            }
+            className="block w-full rounded-lg border border-slate-300 bg-white py-2.5 pr-16 pl-3.5 text-sm text-[#0B1B34] placeholder:text-slate-400 focus:border-[#1D4ED8] focus:outline-2 focus:outline-offset-0 focus:outline-[#1D4ED8]/20 disabled:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+          />
+          <button
+            type="button"
+            onClick={() => setShowPassword((prev) => !prev)}
+            aria-pressed={showPassword}
+            aria-label={showPassword ? t.common.hidePassword : t.common.showPassword}
+            className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-[#0B1B34] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8] dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
+          >
+            {showPassword ? t.common.hide : t.common.show}
+          </button>
+        </div>
+        {fieldErrors.password && (
+          <p
+            id="login-password-error"
+            role="alert"
+            className="mt-1.5 text-xs font-medium text-red-700 dark:text-red-400"
+          >
+            {fieldErrors.password}
+          </p>
+        )}
+      </div>
+
+      <button
+        type="submit"
+        disabled={submitting || googleSubmitting}
+        className="inline-flex w-full items-center justify-center rounded-lg bg-[#1D4ED8] px-4 py-2.5 text-sm font-medium text-white shadow-xs transition-colors hover:bg-[#1E40AF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600"
+      >
+        {submitting ? t.auth.signingInButton : t.auth.signInButton}
+      </button>
+    </form>
+  );
+
+  return (
+    <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs sm:p-8 dark:border-slate-800 dark:bg-[#0D1B30]">
+      <div>
+        <p className="text-xs font-semibold uppercase tracking-widest text-[#1D4ED8] dark:text-blue-400">
           {t.auth.signInEyebrow}
         </p>
-        <h1 className="mt-2 text-2xl font-semibold tracking-tight text-[#0B1B34]">
+        <h1 className="mt-2 text-2xl font-semibold tracking-tight text-[#0B1B34] dark:text-white">
           {t.auth.signInTitle}
         </h1>
-        <p className="mt-2 text-sm text-slate-600">
-          {t.auth.signInSubtitle}
+        <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
+          {showSandboxGoogleOAuth
+            ? "Sign in with an approved verified Google account to access the isolated ClearCOD synthetic sandbox."
+            : t.auth.signInSubtitle}
         </p>
       </div>
 
       {(fieldErrors.form || oauthCallbackError) && (
         <div
           role="alert"
-          className="mt-5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-800"
+          className="mt-5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-800 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200"
         >
           <p>{fieldErrors.form ?? oauthCallbackError}</p>
-          {needsVerification && (
+          {needsVerification && !isOnlineSandbox && (
             <p className="mt-1.5">
               <Link
                 href={
@@ -154,119 +267,15 @@ export function LoginForm({ nextPath }: LoginFormProps) {
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="mt-6 space-y-4" noValidate>
-        <div>
-          <label
-            htmlFor="login-email"
-            className="block text-xs font-semibold uppercase tracking-wider text-slate-600"
-          >
-            {t.auth.emailLabel}
-          </label>
-          <input
-            id="login-email"
-            name="email"
-            type="email"
-            autoComplete="email"
-            required
-            disabled={submitting}
-            value={email}
-            onChange={(e) => {
-              setEmail(e.target.value);
-              if (fieldErrors.email) {
-                setFieldErrors((prev) => ({ ...prev, email: undefined }));
-              }
-            }}
-            placeholder="name@example.com"
-            aria-invalid={Boolean(fieldErrors.email)}
-            aria-describedby={fieldErrors.email ? "login-email-error" : undefined}
-            className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-[#0B1B34] placeholder:text-slate-400 focus:border-[#1D4ED8] focus:outline-2 focus:outline-offset-0 focus:outline-[#1D4ED8]/20 disabled:bg-slate-100"
-          />
-          {fieldErrors.email && (
-            <p
-              id="login-email-error"
-              role="alert"
-              className="mt-1.5 text-xs font-medium text-red-700"
-            >
-              {fieldErrors.email}
-            </p>
-          )}
-        </div>
-
-        <div>
-          <div className="flex items-center justify-between gap-2">
-            <label
-              htmlFor="login-password"
-              className="block text-xs font-semibold uppercase tracking-wider text-slate-600"
-            >
-              {t.auth.passwordLabel}
-            </label>
-            <Link
-              href="/forgot-password"
-              className="text-xs font-medium text-[#1D4ED8] hover:underline focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
-            >
-              {t.auth.forgotPassword}
-            </Link>
-          </div>
-          <div className="relative mt-1.5">
-            <input
-              id="login-password"
-              name="password"
-              type={showPassword ? "text" : "password"}
-              autoComplete="current-password"
-              required
-              disabled={submitting}
-              value={password}
-              onChange={(e) => {
-                setPassword(e.target.value);
-                if (fieldErrors.password) {
-                  setFieldErrors((prev) => ({ ...prev, password: undefined }));
-                }
-              }}
-              aria-invalid={Boolean(fieldErrors.password)}
-              aria-describedby={
-                fieldErrors.password ? "login-password-error" : undefined
-              }
-              className="block w-full rounded-lg border border-slate-300 bg-white py-2.5 pr-16 pl-3.5 text-sm text-[#0B1B34] placeholder:text-slate-400 focus:border-[#1D4ED8] focus:outline-2 focus:outline-offset-0 focus:outline-[#1D4ED8]/20 disabled:bg-slate-100"
-            />
-            <button
-              type="button"
-              onClick={() => setShowPassword((prev) => !prev)}
-              aria-pressed={showPassword}
-              aria-label={showPassword ? t.common.hidePassword : t.common.showPassword}
-              className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-[#0B1B34] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
-            >
-              {showPassword ? t.common.hide : t.common.show}
-            </button>
-          </div>
-          {fieldErrors.password && (
-            <p
-              id="login-password-error"
-              role="alert"
-              className="mt-1.5 text-xs font-medium text-red-700"
-            >
-              {fieldErrors.password}
-            </p>
-          )}
-        </div>
-
-        <button
-          type="submit"
-          disabled={submitting || googleSubmitting}
-          className="inline-flex w-full items-center justify-center rounded-lg bg-[#1D4ED8] px-4 py-2.5 text-sm font-medium text-white shadow-xs transition-colors hover:bg-[#1E40AF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-600"
-        >
-          {submitting ? t.auth.signingInButton : t.auth.signInButton}
-        </button>
-      </form>
-
-      {showSandboxGoogleOAuth && (
-        <div className="mt-5 border-t border-slate-200 pt-5 dark:border-slate-700">
+      {showSandboxGoogleOAuth ? (
+        <div className="mt-6 space-y-5">
           <button
             type="button"
             disabled={submitting || googleSubmitting}
             onClick={handleGoogleSignIn}
-            className="inline-flex w-full items-center justify-center gap-2.5 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-[#0B1B34] shadow-2xs transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8] disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
+            className="inline-flex w-full items-center justify-center gap-2.5 rounded-lg bg-[#1D4ED8] px-4 py-3 text-sm font-medium text-white shadow-xs transition-colors hover:bg-[#1E40AF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8] disabled:cursor-not-allowed disabled:opacity-60"
           >
-            <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" className="rounded-full bg-white p-0.5">
               <path
                 fill="#4285F4"
                 d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.5c-.3 1.5-1.1 2.7-2.4 3.6v3h3.9c2.3-2.1 3.5-5.2 3.5-8.8z"
@@ -290,21 +299,25 @@ export function LoginForm({ nextPath }: LoginFormProps) {
                 : "Continue with Google (Approved Sandbox Users)"}
             </span>
           </button>
-          <p className="mt-2 text-center text-[11px] leading-4 text-slate-500 dark:text-slate-400">
-            Verified Google identities only. Password-reset &amp; email-invite delivery remain unavailable until a custom Resend domain is verified.
+
+          <p className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs leading-5 text-slate-600 dark:border-slate-800 dark:bg-[#0A1628] dark:text-slate-300">
+            Online sandbox access uses verified Google OAuth with an approved test-account allowlist. Email registration, password reset, and email team invitations are disabled on this sandbox until a custom Resend domain is verified.
           </p>
         </div>
+      ) : (
+        <>
+          {emailPasswordForm}
+          <p className="mt-6 border-t border-slate-200 pt-5 text-center text-sm text-slate-600 dark:border-slate-800 dark:text-slate-300">
+            {t.auth.noAccount}{" "}
+            <Link
+              href="/register"
+              className="font-medium text-[#1D4ED8] hover:underline focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8] dark:text-blue-400"
+            >
+              {t.auth.createAccount}
+            </Link>
+          </p>
+        </>
       )}
-
-      <p className="mt-6 border-t border-slate-200 pt-5 text-center text-sm text-slate-600">
-        {t.auth.noAccount}{" "}
-        <Link
-          href="/register"
-          className="font-medium text-[#1D4ED8] hover:underline focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
-        >
-          {t.auth.createAccount}
-        </Link>
-      </p>
     </div>
   );
 }

@@ -71,11 +71,14 @@ export function getAuthDb(): AuthDbInstance {
       globalForAuthDb.__clearcodAuthPool ??
       new Pool({
         connectionString: buildVerifiedAuthConnectionString(),
-        max: 5,
-        connectionTimeoutMillis: 15_000,
-        idleTimeoutMillis: 30_000,
-        query_timeout: 15_000,
-        statement_timeout: 15_000,
+        max: 3,
+        connectionTimeoutMillis: 10_000,
+        idleTimeoutMillis: 5_000,
+        keepAlive: true,
+        keepAliveInitialDelayMillis: 5_000,
+        allowExitOnIdle: true,
+        query_timeout: 10_000,
+        statement_timeout: 10_000,
       });
 
     if (!globalForAuthDb.__clearcodAuthPool) {

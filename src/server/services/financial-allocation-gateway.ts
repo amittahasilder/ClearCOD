@@ -113,20 +113,18 @@ export async function executeAuthenticatedReceiptAllocation(
         `SELECT set_config('app.current_org_id', $1, true)`,
         [ctx.organization.id],
       );
-      const [receiptRes, batchRes] = await Promise.all([
-        inspectClient.query<{ provenance_class: string }>(
-          `SELECT provenance_class
-             FROM public.receipts
-            WHERE organization_id = $1 AND id = $2`,
-          [ctx.organization.id, payload.receiptId],
-        ),
-        inspectClient.query<{ provenance_class: string }>(
-          `SELECT provenance_class
-             FROM public.settlement_batches
-            WHERE organization_id = $1 AND id = $2`,
-          [ctx.organization.id, payload.settlementBatchId],
-        ),
-      ]);
+      const receiptRes = await inspectClient.query<{ provenance_class: string }>(
+        `SELECT provenance_class
+           FROM public.receipts
+          WHERE organization_id = $1 AND id = $2`,
+        [ctx.organization.id, payload.receiptId],
+      );
+      const batchRes = await inspectClient.query<{ provenance_class: string }>(
+        `SELECT provenance_class
+           FROM public.settlement_batches
+          WHERE organization_id = $1 AND id = $2`,
+        [ctx.organization.id, payload.settlementBatchId],
+      );
       await inspectClient.query("COMMIT");
 
       const receiptProv = receiptRes.rows[0]?.provenance_class ?? null;

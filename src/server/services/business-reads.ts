@@ -238,30 +238,24 @@ export async function queryDashboardSummaryInTenantTx(
 ): Promise<DashboardSummaryData> {
   const canReadFinancials = roleHasPermission(role, "reports:financial:read");
 
-  // Operational counts (authorized for all active workspace members)
-  const [ordersCountRes, couriersCountRes, shipmentsStatusRes] =
-    await Promise.all([
-      client.query<{ cnt: number }>(
-        `SELECT count(*)::int AS cnt
-           FROM public.orders
-          WHERE organization_id = $1`,
-        [organization.id],
-      ),
-      client.query<{ cnt: number }>(
-        `SELECT count(*)::int AS cnt
-           FROM public.couriers
-          WHERE organization_id = $1
-            AND is_active = true`,
-        [organization.id],
-      ),
-      client.query<{ status: string; cnt: number }>(
-        `SELECT status, count(*)::int AS cnt
-           FROM public.shipments
-          WHERE organization_id = $1
-          GROUP BY status`,
-        [organization.id],
-      ),
-    ]);
+  // Operational counts (authorized for all active workspace members).
+  // Execute sequentially on the transaction's single PoolClient (pg@9-safe)
+  // while combining scalar counts into 1 query to minimize DB round-trips.
+  const scalarCountsRes = await client.query<{
+    orders_cnt: number;
+    active_couriers_cnt: number;
+  }>(
+    `SELECT (SELECT count(*)::int FROM public.orders WHERE organization_id = $1) AS orders_cnt,
+            (SELECT count(*)::int FROM public.couriers WHERE organization_id = $1 AND is_active = true) AS active_couriers_cnt`,
+    [organization.id],
+  );
+  const shipmentsStatusRes = await client.query<{ status: string; cnt: number }>(
+    `SELECT status, count(*)::int AS cnt
+       FROM public.shipments
+      WHERE organization_id = $1
+      GROUP BY status`,
+    [organization.id],
+  );
 
   const shipmentsByStatus = {
     DISPATCHED: 0,
@@ -279,9 +273,9 @@ export async function queryDashboardSummaryInTenantTx(
   }
 
   const operational: DashboardOperationalSummary = {
-    ordersCount: ordersCountRes.rows[0]?.cnt ?? 0,
+    ordersCount: scalarCountsRes.rows[0]?.orders_cnt ?? 0,
     shipmentsCount,
-    activeCouriersCount: couriersCountRes.rows[0]?.cnt ?? 0,
+    activeCouriersCount: scalarCountsRes.rows[0]?.active_couriers_cnt ?? 0,
     shipmentsByStatus,
   };
 
@@ -295,125 +289,131 @@ export async function queryDashboardSummaryInTenantTx(
     };
   }
 
-  // Independent, overflow-safe NUMERIC aggregate queries (zero join fan-out)
+  // Independent, overflow-safe NUMERIC aggregate CTEs executed in a single DB round-trip
+  // (each CTE emits strictly 1 aggregate row -> zero join fan-out, pg@9-safe).
   // Synthetic test settlements are strictly isolated and excluded from real/historical dashboard totals.
-  const [itemsAggRes, batchesAggRes, receiptsAggRes, allocsAggRes] =
-    await Promise.all([
-      client.query<{
-        item_count: number;
-        expected_settlement_poisha: string;
-      }>(
-        `SELECT count(*)::int AS item_count,
-                COALESCE(SUM(
-                  expected_cod_poisha::numeric
-                  - expected_delivery_charge_poisha::numeric
-                  - expected_return_charge_poisha::numeric
-                  - expected_other_charge_poisha::numeric
-                  + expected_adjustment_poisha::numeric
-                ), 0)::text AS expected_settlement_poisha
-           FROM public.settlement_items
-          WHERE organization_id = $1
-            AND provenance_class <> 'SYNTHETIC_TEST'`,
-        [organization.id],
-      ),
-      client.query<{
-        batch_count: number;
-        non_positive_batch_count: number;
-        courier_reported_settlement_poisha: string;
-        eligible_positive_settlement_poisha: string;
-      }>(
-        `SELECT count(*)::int AS batch_count,
-                count(*) FILTER (WHERE courier_reported_settlement_poisha <= 0)::int AS non_positive_batch_count,
-                COALESCE(SUM(courier_reported_settlement_poisha::numeric), 0)::text AS courier_reported_settlement_poisha,
-                COALESCE(SUM(
-                  CASE
-                    WHEN courier_reported_settlement_poisha > 0
-                    THEN courier_reported_settlement_poisha::numeric
-                    ELSE 0
-                  END
-                ), 0)::text AS eligible_positive_settlement_poisha
-           FROM public.settlement_batches
-          WHERE organization_id = $1
-            AND provenance_class <> 'SYNTHETIC_TEST'`,
-        [organization.id],
-      ),
-      client.query<{
-        recorded_receipt_count: number;
-        recorded_receipts_poisha: string;
-      }>(
-        `SELECT count(*)::int AS recorded_receipt_count,
-                COALESCE(SUM(amount_poisha::numeric), 0)::text AS recorded_receipts_poisha
-           FROM public.receipts
-          WHERE organization_id = $1
-            AND status = 'RECORDED'
-            AND provenance_class <> 'SYNTHETIC_TEST'`,
-        [organization.id],
-      ),
-      client.query<{
-        active_allocation_count: number;
-        allocated_to_settlements_poisha: string;
-      }>(
-        `SELECT count(*)::int AS active_allocation_count,
-                COALESCE(SUM(ra.allocated_poisha::numeric), 0)::text AS allocated_to_settlements_poisha
-           FROM public.receipt_allocations AS ra
-           JOIN public.settlement_batches AS sb
-             ON sb.organization_id = ra.organization_id
-            AND sb.id = ra.settlement_batch_id
-           JOIN public.receipts AS rc
-             ON rc.organization_id = ra.organization_id
-            AND rc.id = ra.receipt_id
-          WHERE ra.organization_id = $1
-            AND ra.status = 'ACTIVE'
-            AND ra.provenance_class <> 'SYNTHETIC_TEST'
-            AND sb.provenance_class <> 'SYNTHETIC_TEST'
-            AND rc.provenance_class <> 'SYNTHETIC_TEST'`,
-        [organization.id],
-      ),
-    ]);
+  const finAggRes = await client.query<{
+    item_count: number;
+    expected_settlement_poisha: string;
+    batch_count: number;
+    non_positive_batch_count: number;
+    courier_reported_settlement_poisha: string;
+    eligible_positive_settlement_poisha: string;
+    recorded_receipt_count: number;
+    recorded_receipts_poisha: string;
+    active_allocation_count: number;
+    allocated_to_settlements_poisha: string;
+  }>(
+    `WITH items_agg AS (
+       SELECT count(*)::int AS item_count,
+              COALESCE(SUM(
+                expected_cod_poisha::numeric
+                - expected_delivery_charge_poisha::numeric
+                - expected_return_charge_poisha::numeric
+                - expected_other_charge_poisha::numeric
+                + expected_adjustment_poisha::numeric
+              ), 0)::text AS expected_settlement_poisha
+         FROM public.settlement_items
+        WHERE organization_id = $1
+          AND provenance_class <> 'SYNTHETIC_TEST'
+     ),
+     batches_agg AS (
+       SELECT count(*)::int AS batch_count,
+              count(*) FILTER (WHERE courier_reported_settlement_poisha <= 0)::int AS non_positive_batch_count,
+              COALESCE(SUM(courier_reported_settlement_poisha::numeric), 0)::text AS courier_reported_settlement_poisha,
+              COALESCE(SUM(
+                CASE
+                  WHEN courier_reported_settlement_poisha > 0
+                  THEN courier_reported_settlement_poisha::numeric
+                  ELSE 0
+                END
+              ), 0)::text AS eligible_positive_settlement_poisha
+         FROM public.settlement_batches
+        WHERE organization_id = $1
+          AND provenance_class <> 'SYNTHETIC_TEST'
+     ),
+     receipts_agg AS (
+       SELECT count(*)::int AS recorded_receipt_count,
+              COALESCE(SUM(amount_poisha::numeric), 0)::text AS recorded_receipts_poisha
+         FROM public.receipts
+        WHERE organization_id = $1
+          AND status = 'RECORDED'
+          AND provenance_class <> 'SYNTHETIC_TEST'
+     ),
+     allocs_agg AS (
+       SELECT count(*)::int AS active_allocation_count,
+              COALESCE(SUM(ra.allocated_poisha::numeric), 0)::text AS allocated_to_settlements_poisha
+         FROM public.receipt_allocations AS ra
+         JOIN public.settlement_batches AS sb
+           ON sb.organization_id = ra.organization_id
+          AND sb.id = ra.settlement_batch_id
+         JOIN public.receipts AS rc
+           ON rc.organization_id = ra.organization_id
+          AND rc.id = ra.receipt_id
+        WHERE ra.organization_id = $1
+          AND ra.status = 'ACTIVE'
+          AND ra.provenance_class <> 'SYNTHETIC_TEST'
+          AND sb.provenance_class <> 'SYNTHETIC_TEST'
+          AND rc.provenance_class <> 'SYNTHETIC_TEST'
+     )
+     SELECT i.item_count,
+            i.expected_settlement_poisha,
+            b.batch_count,
+            b.non_positive_batch_count,
+            b.courier_reported_settlement_poisha,
+            b.eligible_positive_settlement_poisha,
+            r.recorded_receipt_count,
+            r.recorded_receipts_poisha,
+            a.active_allocation_count,
+            a.allocated_to_settlements_poisha
+       FROM items_agg AS i
+       CROSS JOIN batches_agg AS b
+       CROSS JOIN receipts_agg AS r
+       CROSS JOIN allocs_agg AS a`,
+    [organization.id],
+  );
 
-  const itemCount = itemsAggRes.rows[0]?.item_count ?? 0;
-  const batchCount = batchesAggRes.rows[0]?.batch_count ?? 0;
-  const nonPositiveBatchCount =
-    batchesAggRes.rows[0]?.non_positive_batch_count ?? 0;
-  const recordedReceiptCount =
-    receiptsAggRes.rows[0]?.recorded_receipt_count ?? 0;
-  const activeAllocationCount =
-    allocsAggRes.rows[0]?.active_allocation_count ?? 0;
+  const fin = finAggRes.rows[0];
+  const itemCount = fin?.item_count ?? 0;
+  const batchCount = fin?.batch_count ?? 0;
+  const nonPositiveBatchCount = fin?.non_positive_batch_count ?? 0;
+  const recordedReceiptCount = fin?.recorded_receipt_count ?? 0;
+  const activeAllocationCount = fin?.active_allocation_count ?? 0;
 
   const expectedBigInt =
-    itemCount > 0
+    itemCount > 0 && fin
       ? parseExactBigIntPoishaString(
-          itemsAggRes.rows[0]!.expected_settlement_poisha,
+          fin.expected_settlement_poisha,
           "expected_settlement_poisha",
         )
       : null;
 
   const reportedBigInt =
-    batchCount > 0
+    batchCount > 0 && fin
       ? parseExactBigIntPoishaString(
-          batchesAggRes.rows[0]!.courier_reported_settlement_poisha,
+          fin.courier_reported_settlement_poisha,
           "courier_reported_settlement_poisha",
         )
       : null;
 
   const eligiblePositiveBigInt =
-    batchCount > 0
+    batchCount > 0 && fin
       ? parseExactBigIntPoishaString(
-          batchesAggRes.rows[0]!.eligible_positive_settlement_poisha,
+          fin.eligible_positive_settlement_poisha,
           "eligible_positive_settlement_poisha",
         )
       : null;
 
   const recordedReceiptsBigInt =
-    recordedReceiptCount > 0
+    recordedReceiptCount > 0 && fin
       ? parseExactBigIntPoishaString(
-          receiptsAggRes.rows[0]!.recorded_receipts_poisha,
+          fin.recorded_receipts_poisha,
           "recorded_receipts_poisha",
         )
       : null;
 
   const allocatedRawBigInt = parseExactBigIntPoishaString(
-    allocsAggRes.rows[0]?.allocated_to_settlements_poisha ?? "0",
+    fin?.allocated_to_settlements_poisha ?? "0",
     "allocated_to_settlements_poisha",
   );
 

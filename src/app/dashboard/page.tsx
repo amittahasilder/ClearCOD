@@ -54,35 +54,12 @@ export default async function DashboardPage() {
         identity,
         activeWorkspaces,
       }) => {
-        const orgRes = await client.query<{
-          id: string;
-          name: string;
-          slug: string;
-          currency_code: string;
-          timezone: string;
-        }>(
-          `SELECT id, name, slug, currency_code, timezone
-             FROM public.organizations
-            WHERE id = $1
-            LIMIT 1`,
-          [organization.id],
-        );
-
-        const scopedOrg = orgRes.rows[0];
-        if (!scopedOrg) {
-          throw new OrganizationServiceError(
-            "FORBIDDEN_ORGANIZATION",
-            403,
-            "Authorized workspace could not be verified under tenant isolation.",
-          );
-        }
-
         const normalizedOrg = {
-          id: scopedOrg.id,
-          name: scopedOrg.name,
-          slug: scopedOrg.slug,
-          currencyCode: scopedOrg.currency_code.trim(),
-          timezone: scopedOrg.timezone,
+          id: organization.id,
+          name: organization.name,
+          slug: organization.slug,
+          currencyCode: organization.currencyCode.trim(),
+          timezone: organization.timezone,
         };
 
         const summary = await queryDashboardSummaryInTenantTx(
